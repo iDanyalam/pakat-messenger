@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- سپر -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,26 L78,35 L78,55 C78,69 68,79 54,84 C40,79 30,69 30,55 L30,35 Z" />
+    <!-- حباب پیام داخل سپر -->
+    <path
+        android:fillColor="#1E5AA8"
+        android:pathData="M41,42 L67,42 C68.1,42 69,42.9 69,44 L69,58 C69,59.1 68.1,60 67,60 L52,60 L44,67 L44,60 L41,60 C39.9,60 39,59.1 39,58 L39,44 C39,42.9 39.9,42 41,42 Z" />
+</vector>

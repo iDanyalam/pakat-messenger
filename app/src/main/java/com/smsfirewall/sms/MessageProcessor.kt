@@ -1,0 +1,95 @@
+package com.smsfirewall.sms
+
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.ContactsContract
+import android.provider.Telephony
+import com.smsfirewall.data.BlockedMessage
+import com.smsfirewall.data.FOLDER_QUARANTINE
+import com.smsfirewall.data.FOLDER_SPAM
+import com.smsfirewall.data.FOLDER_TRASH
+import com.smsfirewall.data.Graph
+import com.smsfirewall.data.LogEntry
+import com.smsfirewall.data.RefreshBus
+import com.smsfirewall.engine.Decision
+import com.smsfirewall.engine.Disposition
+import com.smsfirewall.engine.SmsMessage
+
+object MessageProcessor {
+    suspend fun process(ctx: Context, sender: String, body: String, sentAt: Long) {
+        Graph.init(ctx)
+        val repo = Graph.repo
+        repo.seedIfNeeded(ctx)
+        val now = System.currentTimeMillis()
+        val ruleSet = repo.loadRuleSet()
+        val msg = SmsMessage(sender, body, now, isSavedContact(ctx, sender))
+        val d = try {
+            Graph.engine.evaluate(msg, ruleSet)
+        } catch (e: Exception) {
+            null // خطای غیرمنتظره: پیامک هرگز نباید گم شود
+        }
+        if (d == null) {
+            insertIntoInbox(ctx, sender, body, now, sentAt, read = false)
+            Notifier.showSms(ctx, sender, body, silent = false)
+            RefreshBus.ping()
+            return
+        }
+
+        when (d.disposition) {
+            Disposition.ALLOW -> {
+                insertIntoInbox(ctx, sender, body, now, sentAt, d.markRead)
+                if (!d.suppressNotification && !d.markRead) Notifier.showSms(ctx, sender, body, silent = d.mute)
+            }
+            Disposition.SPAM -> store(d, sender, body, now, FOLDER_SPAM)
+            Disposition.QUARANTINE -> store(d, sender, body, now, FOLDER_QUARANTINE)
+            Disposition.DELETE -> if (!d.permanentDelete) store(d, sender, body, now, FOLDER_TRASH)
+        }
+        d.customNotification?.let { Notifier.showCustom(ctx, it.first, it.second) }
+
+        repo.db.logs().insert(
+            LogEntry(
+                timestamp = now, sender = sender, disposition = d.disposition.name, category = d.category,
+                rules = d.firedRuleNames.joinToString("، "), note = d.logNotes.joinToString("؛ "),
+            ),
+        )
+        // به‌روزرسانی فوری فهرست پیام‌ها/قرنطینه در رابط کاربری.
+        RefreshBus.ping()
+    }
+
+    private suspend fun store(d: Decision, sender: String, body: String, now: Long, folder: String) {
+        Graph.repo.db.blocked().insert(
+            BlockedMessage(
+                sender = sender, body = body, timestamp = now, folder = folder,
+                category = d.category, ruleName = d.deciderRuleName, explanation = d.explain(),
+            ),
+        )
+    }
+
+    fun insertIntoInbox(ctx: Context, sender: String, body: String, receivedAt: Long, sentAt: Long, read: Boolean): Boolean = try {
+        val v = ContentValues().apply {
+            put(Telephony.Sms.ADDRESS, sender)
+            put(Telephony.Sms.BODY, body)
+            put(Telephony.Sms.DATE, receivedAt)
+            put(Telephony.Sms.DATE_SENT, sentAt)
+            put(Telephony.Sms.READ, if (read) 1 else 0)
+            put(Telephony.Sms.SEEN, if (read) 1 else 0)
+        }
+        ctx.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, v) != null
+    } catch (e: Exception) {
+        false
+    }
+
+    fun isSavedContact(ctx: Context, sender: String): Boolean {
+        if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return false
+        if (sender.none { it.isDigit() }) return false
+        return try {
+            val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(sender))
+            ctx.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup._ID), null, null, null)?.use { it.count > 0 } ?: false
+        } catch (e: Exception) {
+            false
+        }
+    }
+}

@@ -1,0 +1,559 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.smsfirewall.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.smsfirewall.data.CHAT_GROUP_PREFIX
+import com.smsfirewall.data.LIST_PROMO
+import com.smsfirewall.data.RefreshBus
+import com.smsfirewall.data.customChatGroups
+import com.smsfirewall.engine.ChatGroups
+import com.smsfirewall.engine.Jalali
+import com.smsfirewall.engine.TextNorm
+import com.smsfirewall.sms.Conversation
+import com.smsfirewall.sms.DefaultSms
+import com.smsfirewall.sms.SmsItem
+import com.smsfirewall.sms.SmsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * صفحه‌ی اصلی برنامه: فهرست گفتگوهای پیامکی با گروه‌بندی (همه/مخاطبین/بانک/...)،
+ * جستجو، و آیکن فیلترها. به‌صورت realtime با تغییر دیتابیس پیامک‌ها به‌روز می‌شود.
+ */
+@Composable
+fun MessagesScreen(
+    vm: MainViewModel,
+    onOpen: (String) -> Unit,
+    onOpenFilters: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenQuarantine: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val conversations by vm.conversations.collectAsState()
+    val entries by vm.listEntries.collectAsState()
+    val busTick by RefreshBus.tick.collectAsState()
+
+    var isDefault by remember { mutableStateOf(DefaultSms.isDefault(ctx)) }
+    var selectedGroup by remember { mutableStateOf(ChatGroups.ALL) }
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var hideUnreadCard by remember { mutableStateOf(false) }
+    var onlyUnread by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var showAddGroup by remember { mutableStateOf(false) }
+    var showNewMessage by remember { mutableStateOf(false) }
+
+    val canRead = ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
+
+    LaunchedEffect(busTick) {
+        isDefault = DefaultSms.isDefault(ctx)
+        vm.refresh()
+    }
+
+    val customGroups = remember(entries) { customChatGroups(entries) }
+    val promoWords = remember(entries) { entries.filter { it.listName == LIST_PROMO }.map { it.value } }
+    val builtinChips = listOf(
+        ChatGroups.ALL to "همه",
+        ChatGroups.CONTACTS to "مخاطبین",
+        ChatGroups.BANK to "بانک",
+        ChatGroups.OTP to "احراز هویت",
+        ChatGroups.PROMO to "تبلیغات",
+    )
+    val customNames = remember(customGroups) {
+        customGroups.keys.filter { it !in ChatGroups.BUILTIN_SET }.sorted()
+    }
+    // گروه هر گفتگو بر اساس چند پیام آخر، مخاطب بودن فرستنده و گروه‌های سفارشی
+    val groupOf = remember(conversations, customGroups, promoWords) {
+        conversations.associate { c ->
+            c.key to ChatGroups.classify(c.address, c.recentText.ifEmpty { c.last.body }, c.isContact, customGroups, promoWords)
+        }
+    }
+    LaunchedEffect(customNames, selectedGroup) {
+        if (selectedGroup != ChatGroups.ALL && selectedGroup !in ChatGroups.BUILTIN_SET && selectedGroup !in customNames) {
+            selectedGroup = ChatGroups.ALL
+        }
+    }
+
+    val q = TextNorm.normalize(query).trim()
+    val searchingActive = q.isNotEmpty()
+    val visible = conversations.filter { c ->
+        // هنگام جستجو، در همه‌ی گروه‌ها و همه‌ی پیام‌ها (خوانده و نخوانده) جستجو می‌شود.
+        val groupOk = searchingActive || selectedGroup == ChatGroups.ALL || groupOf[c.key] == selectedGroup
+        val unreadOk = searchingActive || !onlyUnread || c.unread > 0
+        val queryOk = !searchingActive ||
+            c.searchText.contains(q) ||
+            TextNorm.normalize(c.title).contains(q) ||
+            TextNorm.normalize(c.address).contains(q)
+        groupOk && unreadOk && queryOk
+    }
+    val unreadTotal = conversations.sumOf { it.unread }
+
+    fun markAllRead() {
+        vm.markAllRead { changed ->
+            when {
+                changed < 0 -> toast(ctx, "برای علامت‌زدن پیام‌ها به‌عنوان خوانده‌شده، برنامه باید پیش‌فرض پیامک باشد")
+                changed == 0 -> toast(ctx, "پیام خوانده‌نشده‌ای وجود ندارد")
+                else -> {
+                    onlyUnread = false
+                    toast(ctx, "همه‌ی پیام‌ها خوانده شدند")
+                }
+            }
+        }
+    }
+
+    Screen(
+        title = "پیامک حرفه‌ای",
+        onMenu = onOpenDrawer,
+        fab = {
+            FloatingActionButton(
+                onClick = { showNewMessage = true },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) { Icon(ChatIcon, contentDescription = "پیام جدید") }
+        },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            // کارت پیام‌های خوانده‌نشده (مثل اسکرین‌شات)
+            if (!hideUnreadCard && unreadTotal > 0) {
+                UnreadCard(
+                    unread = unreadTotal,
+                    onlyUnread = onlyUnread,
+                    onView = { onlyUnread = !onlyUnread },
+                    onMarkAllRead = { markAllRead() },
+                    onClose = { hideUnreadCard = true },
+                )
+            }
+            // کارت «برنامه‌ی پیش‌فرض پیامک» حذف نشده و همیشه در دسترس است
+            if (!isDefault) {
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { DefaultSmsCard() }
+            }
+            if (searching) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    placeholder = { Text("جستجو در پیام‌ها…") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = "پاک کردن") }
+                    },
+                    singleLine = true,
+                    shape = PillShape,
+                )
+            }
+            // ردیف گروه‌ها + آیکن فیلتر + جستجو + منوی بیشتر (مثل اسکرین‌شات)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    builtinChips.forEach { (key, label) ->
+                        GroupChip(label, selected = selectedGroup == key) { selectedGroup = key }
+                    }
+                    customNames.forEach { name ->
+                        GroupChip(name, selected = selectedGroup == name) { selectedGroup = name }
+                    }
+                    IconButton(onClick = { showAddGroup = true }) {
+                        Icon(Icons.Default.Add, contentDescription = "گروه جدید", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                IconButton(onClick = onOpenFilters) { Icon(FilterListIcon, contentDescription = "فیلترها") }
+                IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+                    Icon(Icons.Default.Search, contentDescription = "جستجو")
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "بیشتر") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("خواندن همه‌ی پیام‌ها") }, onClick = { menuOpen = false; markAllRead() })
+                        DropdownMenuItem(text = { Text("فیلترها") }, onClick = { menuOpen = false; onOpenFilters() })
+                        DropdownMenuItem(text = { Text("قرنطینه") }, onClick = { menuOpen = false; onOpenQuarantine() })
+                        DropdownMenuItem(text = { Text("تنظیمات") }, onClick = { menuOpen = false; onOpenSettings() })
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    !canRead -> PermissionPrompt { permLauncher.launch(APP_PERMISSIONS) }
+                    visible.isEmpty() -> EmptyMessages(
+                        text = when {
+                            conversations.isEmpty() -> "پیامی وجود ندارد."
+                            searchingActive -> "نتیجه‌ای یافت نشد."
+                            onlyUnread -> "پیام خوانده‌نشده‌ای نیست."
+                            selectedGroup != ChatGroups.ALL -> "در این گروه پیامی نیست."
+                            else -> "نتیجه‌ای یافت نشد."
+                        },
+                    )
+                    else -> LazyColumn(Modifier.fillMaxSize()) {
+                        items(visible, key = { it.key }) { c ->
+                            ConversationRow(c) { onOpen(c.key) }
+                        }
+                        item { Spacer(Modifier.height(84.dp)) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddGroup) {
+        AddGroupDialog(
+            customNames = customNames,
+            onDismiss = { showAddGroup = false },
+            onSave = { name, rules ->
+                rules.forEach { vm.addToList(CHAT_GROUP_PREFIX + name, it) }
+                selectedGroup = name
+                showAddGroup = false
+            },
+            onDelete = { name ->
+                vm.removeChatGroup(name)
+                if (selectedGroup == name) selectedGroup = ChatGroups.ALL
+            },
+        )
+    }
+    if (showNewMessage) {
+        var number by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewMessage = false },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = { Text("پیام جدید") },
+            text = {
+                OutlinedTextField(
+                    number, { number = it }, Modifier.fillMaxWidth(),
+                    label = { Text("شماره یا نام فرستنده") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val key = TextNorm.normalizeSender(number)
+                    if (key.isEmpty()) toast(ctx, "شماره را وارد کنید") else { showNewMessage = false; onOpen(key) }
+                }) { Text("شروع گفتگو") }
+            },
+            dismissButton = { TextButton(onClick = { showNewMessage = false }) { Text("انصراف") } },
+        )
+    }
+}
+
+@Composable
+private fun UnreadCard(unread: Int, onlyUnread: Boolean, onView: () -> Unit, onMarkAllRead: () -> Unit, onClose: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Surface(Modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 22.dp, horizontal = 16.dp)) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "$unread پیام خوانده‌نشده",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = PillShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Text(
+                                if (onlyUnread) "نمایش همه" else "مشاهده",
+                                modifier = Modifier.clickable(onClick = onView).padding(horizontal = 22.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Surface(shape = PillShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(
+                                "خواندن همه",
+                                modifier = Modifier.clickable(onClick = onMarkAllRead).padding(horizontal = 22.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd)) {
+                    Icon(Icons.Default.Close, contentDescription = "بستن", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionPrompt(onGrant: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            "برای نمایش پیام‌ها به مجوز خواندن پیامک نیاز است.",
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onGrant) { Text("اعطای مجوزها") }
+    }
+}
+
+@Composable
+private fun EmptyMessages(text: String) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun ConversationRow(c: Conversation, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    c.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(formatSmsTime(c.last.date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    c.last.body.ifBlank { " " },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (c.unread > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.defaultMinSize(minWidth = 22.dp, minHeight = 22.dp).clip(PillShape).background(AccentOrange).padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (c.unread > 99) "99+" else c.unread.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+        thickness = 0.6.dp,
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
+}
+
+@Composable
+private fun AddGroupDialog(
+    customNames: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (String, List<String>) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    var name by remember { mutableStateOf("") }
+    var rules by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        title = { Text("گروه‌بندی جدید") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "پیام‌هایی که فرستنده یا متن آن‌ها با یکی از الگوهای زیر مطابقت داشته باشد در این گروه قرار می‌گیرند.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("نام گروه (مثلاً فروشگاه)") }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    rules, { rules = it }, Modifier.fillMaxWidth(),
+                    label = { Text("فرستنده یا کلمه‌ها (هر خط یک مورد)") },
+                    placeholder = { Text("مثلاً 700* یا سفارش") },
+                    minLines = 3,
+                )
+                if (customNames.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("گروه‌های سفارشی موجود", style = MaterialTheme.typography.titleSmall)
+                    customNames.forEach { g ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(g, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            IconButton(onClick = { onDelete(g) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "حذف گروه", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val n = name.trim()
+                val values = rules.split('\n', ',', '،').map { it.trim() }.filter { it.isNotEmpty() }
+                when {
+                    n.isEmpty() -> toast(ctx, "نام گروه را وارد کنید")
+                    n in ChatGroups.BUILTIN_SET -> toast(ctx, "این نام رزرو شده است؛ نام دیگری انتخاب کنید")
+                    values.isEmpty() -> toast(ctx, "حداقل یک فرستنده یا کلمه وارد کنید")
+                    else -> onSave(n, values)
+                }
+            }) { Text("ذخیره") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
+    )
+}
+
+@Composable
+fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val version by vm.smsVersion.collectAsState()
+    val contacts by vm.contacts.collectAsState()
+    var tick by remember { mutableIntStateOf(0) }
+    var items by remember { mutableStateOf<List<SmsItem>>(emptyList()) }
+    var text by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    LaunchedEffect(tick, version, key) {
+        val (marked, loaded) = withContext(Dispatchers.IO) {
+            val changed = SmsStore.markRead(ctx, key)
+            changed to SmsStore.thread(ctx, key)
+        }
+        if (marked) vm.refresh()
+        items = loaded
+        if (loaded.isNotEmpty()) listState.scrollToItem(loaded.lastIndex)
+    }
+    val address = items.firstOrNull()?.address ?: key
+    val title = contacts.firstOrNull { it.key == key }?.name ?: address
+    Screen(title, onBack = onBack) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
+            if (items.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("پیامی در این گفتگو نیست.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(items, key = { it.id }) { m ->
+                        Box(Modifier.fillMaxWidth(), contentAlignment = if (m.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart) {
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (m.isOutgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                ),
+                            ) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    Text(m.body, color = MaterialTheme.colorScheme.onSurface)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(Jalali.format(m.date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    text, { text = it }, Modifier.weight(1f),
+                    placeholder = { Text("پیام…") }, maxLines = 4, shape = RoundedCornerShape(22.dp),
+                )
+                IconButton(onClick = {
+                    if (!DefaultSms.isDefault(ctx)) toast(ctx, "ارسال و ذخیره‌ی پیام نیازمند پیش‌فرض بودن برنامه است")
+                    else if (SmsStore.send(ctx, address, text)) { text = ""; tick++; vm.refresh() }
+                    else toast(ctx, "ارسال انجام نشد")
+                }) { Icon(Icons.Default.Send, contentDescription = "ارسال", tint = MaterialTheme.colorScheme.primary) }
+            }
+        }
+    }
+}

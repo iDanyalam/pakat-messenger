@@ -1,0 +1,348 @@
+{
+  "schemaVersion": 1,
+  "lists": {
+    "whitelist": [
+      "1000*",
+      "BankMellat",
+      "30001234"
+    ],
+    "blacklist": [
+      "+989000000000"
+    ],
+    "shorteners": [
+      "bit.ly",
+      "tinyurl.com",
+      "t.co",
+      "cutt.ly",
+      "rb.gy",
+      "is.gd",
+      "goo.gl",
+      "ow.ly",
+      "buff.ly",
+      "shorturl.at",
+      "tiny.cc",
+      "s.id",
+      "v.gd",
+      "t.ly",
+      "lnkd.in",
+      "rebrand.ly"
+    ],
+    "promoWords": [
+      "جایزه",
+      "برنده",
+      "تخفیف",
+      "فروش ویژه",
+      "فرصت ویژه",
+      "همین حالا",
+      "خرید کنید",
+      "رایگان",
+      "قرعه کشی",
+      "قرعه‌کشی",
+      "هدیه",
+      "کد تخفیف",
+      "حراج",
+      "شانس",
+      "لغو 11",
+      "لغو۱۱",
+      "پیشنهاد ویژه",
+      "ثبت نام کنید",
+      "جشنواره"
+    ],
+    "senderGroups": {
+      "بانک‌ها": [
+        "1000*",
+        "5000*"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "preset-trusted",
+      "name": "فرستندگان مورد اعتماد",
+      "description": "پیامک فرستندگان فهرست سفید همیشه مجاز است.",
+      "enabled": true,
+      "priority": 10,
+      "stopProcessing": true,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "sender.inWhitelist"
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "allow"
+        }
+      ]
+    },
+    {
+      "id": "preset-otp",
+      "name": "پیامک احراز هویت",
+      "description": "عدد ۳ تا ۷ رقمی + عبارت‌هایی مثل «کد ورود». اگر لینک کوتاه از فرستنده‌ی غیرمعتبر داشته باشد استثنا می‌شود.",
+      "enabled": true,
+      "priority": 20,
+      "stopProcessing": true,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "num.digitsRange",
+            "params": {
+              "min": 3,
+              "max": 7
+            }
+          },
+          {
+            "type": "text.contains",
+            "params": {
+              "values": [
+                "کد ورود",
+                "رمز یکبار مصرف",
+                "رمز یک بار مصرف",
+                "کد تایید",
+                "کد فعال سازی",
+                "رمز پویا",
+                "رمز دوم",
+                "کد امنیتی",
+                "verification code",
+                "otp"
+              ],
+              "mode": "any"
+            }
+          }
+        ]
+      },
+      "unless": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "url.shortened"
+          },
+          {
+            "type": "sender.inWhitelist",
+            "negate": true
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "category",
+          "params": {
+            "name": "احراز هویت"
+          }
+        },
+        {
+          "type": "allow"
+        }
+      ]
+    },
+    {
+      "id": "preset-bank",
+      "name": "پیامک تراکنش بانکی",
+      "description": "تاریخ و ساعت + یکی از کلمات «برداشت»، «واریز»، «موجودی» و مانند آن.",
+      "enabled": true,
+      "priority": 30,
+      "stopProcessing": true,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "date.dateTime"
+          },
+          {
+            "type": "text.contains",
+            "params": {
+              "values": [
+                "برداشت",
+                "واریز",
+                "موجودی",
+                "مانده",
+                "خرید",
+                "انتقال",
+                "پرداخت",
+                "تراکنش",
+                "ریال"
+              ],
+              "mode": "any"
+            }
+          }
+        ]
+      },
+      "unless": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "url.shortened"
+          },
+          {
+            "type": "sender.inWhitelist",
+            "negate": true
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "category",
+          "params": {
+            "name": "بانکی"
+          }
+        },
+        {
+          "type": "allow"
+        }
+      ]
+    },
+    {
+      "id": "preset-short-link",
+      "name": "لینک کوتاه از فرستنده‌ی نامعتبر",
+      "description": "لینک کوتاه‌شده و فرستنده در فهرست سفید نیست ← هرزنامه.",
+      "enabled": true,
+      "priority": 40,
+      "stopProcessing": false,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "url.shortened"
+          },
+          {
+            "type": "sender.inWhitelist",
+            "negate": true
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "category",
+          "params": {
+            "name": "تبلیغاتی"
+          }
+        },
+        {
+          "type": "spam"
+        },
+        {
+          "type": "silent"
+        },
+        {
+          "type": "log",
+          "params": {
+            "note": "لینک کوتاه"
+          }
+        }
+      ]
+    },
+    {
+      "id": "preset-promo-link",
+      "name": "تبلیغ همراه لینک",
+      "description": "لینک + کلمات تبلیغاتی + فرستنده‌ی غیرمعتبر ← قرنطینه.",
+      "enabled": true,
+      "priority": 50,
+      "stopProcessing": false,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "url.any"
+          },
+          {
+            "type": "text.promo",
+            "params": {
+              "min": 1
+            }
+          },
+          {
+            "type": "sender.inWhitelist",
+            "negate": true
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "category",
+          "params": {
+            "name": "تبلیغاتی"
+          }
+        },
+        {
+          "type": "quarantine"
+        },
+        {
+          "type": "silent"
+        },
+        {
+          "type": "log",
+          "params": {
+            "note": "تبلیغ همراه لینک"
+          }
+        }
+      ]
+    },
+    {
+      "id": "preset-promo-text",
+      "name": "تبلیغ بدون لینک",
+      "description": "حداقل دو کلمه‌ی تبلیغاتی ← دسته‌ی تبلیغاتی و اعلان بی‌صدا.",
+      "enabled": true,
+      "priority": 60,
+      "stopProcessing": false,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "text.promo",
+            "params": {
+              "min": 2
+            }
+          },
+          {
+            "type": "sender.inWhitelist",
+            "negate": true
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "category",
+          "params": {
+            "name": "تبلیغاتی"
+          }
+        },
+        {
+          "type": "mute"
+        }
+      ]
+    },
+    {
+      "id": "preset-blacklist",
+      "name": "فهرست سیاه",
+      "description": "فرستندگان فهرست سیاه به قرنطینه می‌روند.",
+      "enabled": true,
+      "priority": 5,
+      "stopProcessing": true,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "sender.inBlacklist"
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "quarantine"
+        },
+        {
+          "type": "silent"
+        },
+        {
+          "type": "log",
+          "params": {
+            "note": "فهرست سیاه"
+          }
+        }
+      ]
+    }
+  ]
+}

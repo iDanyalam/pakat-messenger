@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "lists": {
+    "whitelist": [
+      "1000*",
+      "BankMellat",
+      "30001234"
+    ],
+    "blacklist": [
+      "+989000000000"
+    ],
+    "shorteners": [
+      "bit.ly",
+      "tinyurl.com",
+      "t.co",
+      "cutt.ly",
+      "rb.gy",
+      "is.gd",
+      "goo.gl",
+      "ow.ly",
+      "buff.ly",
+      "shorturl.at",
+      "tiny.cc",
+      "s.id",
+      "v.gd",
+      "t.ly",
+      "lnkd.in",
+      "rebrand.ly"
+    ],
+    "promoWords": [
+      "جایزه",
+      "برنده",
+      "تخفیف",
+      "فروش ویژه",
+      "فرصت ویژه",
+      "همین حالا",
+      "خرید کنید",
+      "رایگان",
+      "قرعه کشی",
+      "قرعه‌کشی",
+      "هدیه",
+      "کد تخفیف",
+      "حراج",
+      "شانس",
+      "لغو 11",
+      "لغو۱۱",
+      "پیشنهاد ویژه",
+      "ثبت نام کنید",
+      "جشنواره"
+    ],
+    "senderGroups": {
+      "بانک‌ها": [
+        "1000*",
+        "5000*"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "accept-1",
+      "name": "کد تأیید ۴ تا ۶ رقمی از فهرست سفید",
+      "description": "",
+      "enabled": true,
+      "priority": 15,
+      "stopProcessing": true,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "num.digitsRange",
+            "params": {
+              "min": 4,
+              "max": 6
+            }
+          },
+          {
+            "type": "text.contains",
+            "params": {
+              "values": [
+                "کد تأیید"
+              ]
+            }
+          },
+          {
+            "type": "sender.inWhitelist"
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "allow"
+        },
+        {
+          "type": "category",
+          "params": {
+            "name": "احراز هویت"
+          }
+        }
+      ]
+    },
+    {
+      "id": "accept-2",
+      "name": "لینک کوتاه + کلمه‌ی تبلیغاتی ← قرنطینه",
+      "description": "",
+      "enabled": true,
+      "priority": 45,
+      "stopProcessing": false,
+      "when": {
+        "op": "AND",
+        "children": [
+          {
+            "type": "url.any"
+          },
+          {
+            "type": "url.shortened"
+          },
+          {
+            "type": "text.promo",
+            "params": {
+              "min": 1
+            }
+          }
+        ]
+      },
+      "then": [
+        {
+          "type": "quarantine"
+        },
+        {
+          "type": "silent"
+        },
+        {
+          "type": "log",
+          "params": {
+            "note": "هرزنامه"
+          }
+        }
+      ]
+    }
+  ]
+}
