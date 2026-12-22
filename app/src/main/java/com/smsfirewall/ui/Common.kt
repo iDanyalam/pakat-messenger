@@ -142,6 +142,7 @@ fun DefaultSmsCard() {
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefault = DefaultSms.isDefault(ctx)
         tick++
+        RefreshBus.ping()
         if (!isDefault && it.resultCode != Activity.RESULT_OK) toast(ctx, "نقش برنامه‌ی پیش‌فرض پیامک داده نشد")
     }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
@@ -186,7 +187,9 @@ fun DefaultSmsCard() {
                     }
                 }) { Text("انتخاب به‌عنوان پیش‌فرض") }
             }
-            OutlinedButton(onClick = { permLauncher.launch(APP_PERMISSIONS) }) { Text("مجوزها") }
+            if (isDefault) {
+                OutlinedButton(onClick = { permLauncher.launch(APP_PERMISSIONS) }) { Text("مجوزها") }
+            }
         }
     }
 }
