@@ -123,11 +123,11 @@ fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) 
     ) { Column(Modifier.padding(14.dp)) { content() } }
 }
 
+// مجوزهای اصلی؛ READ_CONTACTS عمداً جداست و فقط در صفحه‌ی مخاطبین درخواست می‌شود.
 val APP_PERMISSIONS = arrayOf(
     Manifest.permission.READ_SMS,
     Manifest.permission.SEND_SMS,
     Manifest.permission.RECEIVE_SMS,
-    Manifest.permission.READ_CONTACTS,
     Manifest.permission.POST_NOTIFICATIONS,
 )
 
