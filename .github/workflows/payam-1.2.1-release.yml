@@ -33,7 +33,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Configure persistent release signing
+      - name: Configure release signing key
+        id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -41,16 +42,39 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -z "$RELEASE_KEYSTORE_BASE64" || -z "$RELEASE_STORE_PASSWORD" || -z "$RELEASE_KEY_ALIAS" || -z "$RELEASE_KEY_PASSWORD" ]]; then
-            echo "::error::Release signing secrets are missing. Add the four RELEASE_* repository secrets before building."
-            exit 1
+          mkdir -p signing-backup
+          if [[ -n "$RELEASE_KEYSTORE_BASE64" && -n "$RELEASE_STORE_PASSWORD" && -n "$RELEASE_KEY_ALIAS" && -n "$RELEASE_KEY_PASSWORD" ]]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/release-key.jks
+            STORE_PASSWORD="$RELEASE_STORE_PASSWORD"
+            KEY_ALIAS="$RELEASE_KEY_ALIAS"
+            KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+            echo "backup_created=false" >> "$GITHUB_OUTPUT"
+          else
+            STORE_PASSWORD="$(openssl rand -hex 24)"
+            KEY_PASSWORD="$(openssl rand -hex 24)"
+            KEY_ALIAS="payam-release"
+            keytool -genkeypair -v -keystore app/release-key.jks -storetype JKS \
+              -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 -validity 10000 \
+              -dname "CN=Payam Messenger, OU=Mobile, O=Payam, L=Unknown, ST=Unknown, C=US"
+            cp app/release-key.jks signing-backup/payam-release-key.jks
+            cat > signing-backup/KEEP-PRIVATE.txt <<EOF
+          Payam 1.2.1 signing key backup
+          Keep this file and payam-release-key.jks private and backed up.
+          Do not commit either file to a public repository.
+          Store password: $STORE_PASSWORD
+          Key alias: $KEY_ALIAS
+          Key password: $KEY_PASSWORD
+
+          This key is required to sign all future updates to this application.
+          EOF
+            echo "backup_created=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > app/release-key.jks
           cat > keystore.properties <<EOF
           storeFile=app/release-key.jks
-          storePassword=$RELEASE_STORE_PASSWORD
-          keyAlias=$RELEASE_KEY_ALIAS
-          keyPassword=$RELEASE_KEY_PASSWORD
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
           EOF
 
       - name: Run engine tests and assemble signed release
@@ -58,13 +82,26 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :engine:test :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify APK signature
-        run: apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
+      - name: Verify APK signature and package details
+        run: |
+          apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
+          apkanalyzer manifest application-id app/build/outputs/apk/release/app-release.apk
+          apkanalyzer manifest version-code app/build/outputs/apk/release/app-release.apk
+          apkanalyzer manifest version-name app/build/outputs/apk/release/app-release.apk
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: payam-1.2.1-release-signed-apk
+          name: payam-1.2.1-release-apk
           path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload first-time signing key backup
+        if: steps.signing.outputs.backup_created == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: payam-release-signing-backup-PRIVATE
+          path: signing-backup/
           if-no-files-found: error
           retention-days: 30
