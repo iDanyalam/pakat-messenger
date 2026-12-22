@@ -2,7 +2,6 @@
 
 package com.smsfirewall.ui
 
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,6 +67,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.smsfirewall.data.RefreshBus
+import com.smsfirewall.sms.DefaultSms
 import kotlinx.coroutines.launch
 
 @Composable
@@ -92,13 +92,25 @@ fun AppRoot(
     val showBottomBar = route == null || route in topRoutes
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
-    LaunchedEffect(Unit) {
-        if (APP_PERMISSIONS.any { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) permLauncher.launch(APP_PERMISSIONS)
+    var isDefaultSms by remember { mutableStateOf(DefaultSms.isDefault(ctx)) }
+    var permissionRequestStarted by remember { mutableStateOf(false) }
+
+    // به‌روزرسانی فوری فهرست پیام‌ها و تشخیص تغییر برنامه‌ی پیش‌فرض پس از بازگشت از تنظیمات.
+    val busTick by RefreshBus.tick.collectAsState()
+    LaunchedEffect(busTick) {
+        vm.refresh()
+        isDefaultSms = DefaultSms.isDefault(ctx)
     }
 
-    // به‌روزرسانی فوری فهرست پیام‌ها با هر سیگنال (شروع مجدد برنامه، پیامک جدید، ...)
-    val busTick by RefreshBus.tick.collectAsState()
-    LaunchedEffect(busTick) { vm.refresh() }
+    // مجوزهای SMS و اعلان فقط پس از انتخاب موفق برنامه به‌عنوان SMS پیش‌فرض درخواست می‌شوند.
+    LaunchedEffect(isDefaultSms) {
+        if (isDefaultSms && !permissionRequestStarted &&
+            APP_PERMISSIONS.any { ctx.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        ) {
+            permissionRequestStarted = true
+            permLauncher.launch(APP_PERMISSIONS)
+        }
+    }
 
     // لمس اعلان ← باز شدن مستقیم همان گفتگو
     LaunchedEffect(pendingThreadKey) {
