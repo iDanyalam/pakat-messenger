@@ -14,7 +14,7 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "com.smsfirewall"
+    namespace = "com.pakat.messenger"
     compileSdk = 35
 
     defaultConfig {
