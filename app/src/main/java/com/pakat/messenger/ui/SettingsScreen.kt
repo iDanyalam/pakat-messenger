@@ -148,7 +148,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
                 SectionCard {
                     Text("درباره‌ی برنامه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text("پاکت مسنجر — نسخه‌ی $versionName", style = MaterialTheme.typography.bodyMedium)
+                    Text("پاکت — نسخه‌ی $versionName", style = MaterialTheme.typography.bodyMedium)
                     Text("توسعه‌دهنده: تیم پاکت", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

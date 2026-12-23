@@ -118,7 +118,7 @@ jobs:
           awk -v v="## ${VERSION_NAME}" 'index($0, v)==1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
           printf '\n---\nراهنمای نصب: https://github.com/%s/blob/main/docs/INSTALL.md\n' "$GITHUB_REPOSITORY" >> notes.md
           gh release create "${GITHUB_REF_NAME}" "$APK" "$APK.sha256" \
-            --title "پاکت مسنجر ${VERSION_NAME}" --notes-file notes.md
+            --title "پاکت ${VERSION_NAME}" --notes-file notes.md
 
       - name: Clean up key
         if: always()
