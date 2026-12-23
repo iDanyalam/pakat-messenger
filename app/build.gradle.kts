@@ -18,11 +18,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.smsfirewall"
+        applicationId = "com.pakat.messenger"
         minSdk = 31          // Android 12
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = (System.getenv("VERSION_CODE")?.toIntOrNull() ?: 3)
+        versionName = System.getenv("VERSION_NAME") ?: "2.0.0"
     }
 
     signingConfigs {
@@ -32,6 +32,7 @@ android {
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")
+                keystoreProps.getProperty("storeType")?.let { storeType = it }
             }
         }
     }
@@ -42,7 +43,10 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
-            isMinifyEnabled = false
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }

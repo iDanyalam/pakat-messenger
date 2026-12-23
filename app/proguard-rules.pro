@@ -1,1 +1,4 @@
-# minify غیرفعال است؛ این فایل برای استفاده‌ی آینده نگه داشته شده.
+# کد خود برنامه و موتور قوانین دست‌نخورده می‌ماند (فقط کتابخانه‌ها کوچک می‌شوند)،
+# تا بازتاب/JSON و Room بدون ریسک کار کنند.
+-keep class com.smsfirewall.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
