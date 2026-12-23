@@ -93,15 +93,17 @@ fun ProfileScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenThre
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                Modifier.size(88.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                val initial = name?.trim()?.firstOrNull()?.toString()
-                if (initial != null) {
-                    Text(initial, fontSize = 36.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                } else {
-                    Icon(Icons.Default.Person, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            ContactAvatar(contact?.photo, 88.dp) {
+                Box(
+                    Modifier.size(88.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val initial = name?.trim()?.firstOrNull()?.toString()
+                    if (initial != null) {
+                        Text(initial, fontSize = 36.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    } else {
+                        Icon(Icons.Default.Person, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))

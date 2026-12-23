@@ -278,12 +278,13 @@ private fun DrawerContent(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(48.dp).clip(PillShape).background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(ChatIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
-            }
+            // آیکن اصلی برنامه در سربرگ منوی کناری
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.smsfirewall.R.drawable.ic_launcher_image),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(52.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)),
+            )
             Spacer(Modifier.width(12.dp))
             Column {
                 Text("پیام", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)

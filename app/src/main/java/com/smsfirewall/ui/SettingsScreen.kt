@@ -133,6 +133,9 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
             // ---------- برنامه‌ی پیش‌فرض پیامک (حذف نشده) ----------
             item { DefaultSmsCard() }
 
+            // ---------- اسکن و دسته‌بندی کل پیام‌های گوشی ----------
+            item { ScanInboxCard(vm) }
+
             item {
                 SectionCard {
                     Text("ابزارها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -263,5 +266,62 @@ private fun GroupsSection(entries: List<ListEntry>, vm: MainViewModel) {
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun ScanInboxCard(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val progress by vm.scanProgress.collectAsState()
+    val result by vm.scanResult.collectAsState()
+    var confirm by remember { mutableStateOf(false) }
+    SectionCard {
+        Text("اسکن همه‌ی پیام‌ها با فیلترها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "همه‌ی پیام‌های صندوق ورودی، از اولین تا آخرین، از فیلترهای فعلی رد می‌شوند: تبلیغاتی‌ها به قرنطینه، هرزنامه‌ها به هرزنامه، و بقیه در گروه‌های بانک، کد ورود و … دسته‌بندی می‌شوند. بعد می‌توانی قرنطینه یا هرزنامه را یکجا پاک کنی.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        val p = progress
+        if (p != null) {
+            val frac = if (p.total > 0) p.done.toFloat() / p.total else 0f
+            androidx.compose.material3.LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${p.done} از ${p.total} پیام", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = { vm.cancelScan() }) { Text("توقف") }
+            }
+        } else {
+            Button(onClick = {
+                if (!com.smsfirewall.sms.DefaultSms.isDefault(ctx)) toast(ctx, "برای جابه‌جایی پیام‌ها، برنامه باید پیش‌فرض پیامک باشد")
+                else confirm = true
+            }) { Text("شروع اسکن") }
+        }
+        result?.let { r ->
+            Spacer(Modifier.height(10.dp))
+            if (r.scanned < 0) {
+                Text("اسکن ناموفق بود.", color = MaterialTheme.colorScheme.error)
+            } else {
+                val g = r.groups
+                Text("نتیجه‌ی اسکن ${r.scanned} پیام:", fontWeight = FontWeight.SemiBold)
+                Text("قرنطینه: ${r.quarantined}  •  هرزنامه: ${r.spam}  •  سطل: ${r.trashed}")
+                Text(
+                    "بانک: ${g[com.smsfirewall.engine.ChatGroups.BANK] ?: 0}  •  کد ورود: ${g[com.smsfirewall.engine.ChatGroups.OTP] ?: 0}  •  تبلیغات: ${g[com.smsfirewall.engine.ChatGroups.PROMO] ?: 0}  •  مخاطبین: ${g[com.smsfirewall.engine.ChatGroups.CONTACTS] ?: 0}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    if (confirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("اسکن همه‌ی پیام‌ها؟") },
+            text = { Text("پیام‌هایی که فیلترها کنار می‌گذارند از صندوق ورودی برداشته و به قرنطینه/هرزنامه/سطل منتقل می‌شوند و از همان‌جا قابل بازگردانی‌اند. ممکن است چند دقیقه طول بکشد.") },
+            confirmButton = { TextButton(onClick = { confirm = false; vm.startScan() }) { Text("شروع") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("انصراف") } },
+        )
     }
 }

@@ -56,7 +56,7 @@ data class Conversation(
 }
 
 /** یک مخاطب ذخیره‌شده در دفترچه‌ی تلفن گوشی. */
-data class ContactEntry(val name: String, val number: String, val key: String)
+data class ContactEntry(val name: String, val number: String, val key: String, val photo: String? = null)
 
 object DefaultSms {
     /**
@@ -110,7 +110,11 @@ object ContactBook {
         try {
             ctx.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                ),
                 null, null, null,
             )?.use { c ->
                 while (c.moveToNext() && out.size < 5000) {
@@ -118,7 +122,7 @@ object ContactBook {
                     val name = c.getString(1)?.trim() ?: continue
                     val key = TextNorm.normalizeSender(number)
                     if (key.isEmpty() || name.isEmpty() || !seen.add(key)) continue
-                    out += ContactEntry(name, number, key)
+                    out += ContactEntry(name, number, key, c.getString(2))
                 }
             }
         } catch (e: Exception) {
@@ -132,6 +136,9 @@ object ContactBook {
 
     /** نگاشت شماره‌ی نرمال‌شده ← نام مخاطب. */
     fun load(ctx: Context): Map<String, String> = loadEntries(ctx).associate { it.key to it.name }
+
+    /** نگاشت شماره‌ی نرمال‌شده ← آدرس عکس کوچک مخاطب (اگر عکس دارد). */
+    fun photos(ctx: Context): Map<String, String> = loadEntries(ctx).mapNotNull { e -> e.photo?.let { e.key to it } }.toMap()
 }
 
 object SmsStore {
@@ -398,7 +405,7 @@ object SmsStore {
 }
 
 /** یک سیم‌کارت فعال گوشی. */
-data class SimCard(val subId: Int, val slot: Int, val label: String)
+data class SimCard(val subId: Int, val slot: Int, val label: String, val name: String = "")
 
 object SimCards {
     /** سیم‌کارت‌های فعال (نیازمند مجوز READ_PHONE_STATE). */
@@ -410,7 +417,8 @@ object SimCards {
                 .sortedBy { it.simSlotIndex }
                 .map { info ->
                     val name = (info.displayName?.toString()?.takeIf { it.isNotBlank() } ?: info.carrierName?.toString()).orEmpty()
-                    SimCard(info.subscriptionId, info.simSlotIndex, "سیم ${info.simSlotIndex + 1}" + if (name.isNotBlank()) " · $name" else "")
+                    // displayName همان نامی است که کاربر در تنظیمات سیم‌کارت گوشی گذاشته
+                    SimCard(info.subscriptionId, info.simSlotIndex, "سیم ${info.simSlotIndex + 1}" + if (name.isNotBlank()) " · $name" else "", name)
                 }
         } catch (e: Exception) {
             emptyList()

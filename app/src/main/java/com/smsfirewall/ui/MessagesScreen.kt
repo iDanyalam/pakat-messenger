@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -124,6 +125,8 @@ fun MessagesScreen(
     val canRead = ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
     val isLoading by vm.loading.collectAsState()
+    val allContacts by vm.contacts.collectAsState()
+    val photos = remember(allContacts) { allContacts.mapNotNull { e -> e.photo?.let { e.key to it } }.toMap() }
 
     LaunchedEffect(busTick) {
         isDefault = DefaultSms.isDefault(ctx)
@@ -285,7 +288,7 @@ fun MessagesScreen(
                         }
                         LazyColumn(Modifier.fillMaxSize(), state = listState) {
                             items(visible, key = { it.key }) { c ->
-                                ConversationRow(c) { onOpen(c.key) }
+                                ConversationRow(c, photos[c.key]) { onOpen(c.key) }
                             }
                             item { Spacer(Modifier.height(84.dp)) }
                         }
@@ -312,21 +315,58 @@ fun MessagesScreen(
     }
     if (showNewMessage) {
         var number by remember { mutableStateOf("") }
+        val nq = TextNorm.normalize(number).trim()
+        val matches = remember(nq, allContacts) {
+            if (nq.isEmpty()) emptyList()
+            else allContacts.filter { TextNorm.normalize(it.name).contains(nq) || it.key.contains(TextNorm.normalizeSender(number).ifEmpty { "\u0000" }) }.take(30)
+        }
         AlertDialog(
             onDismissRequest = { showNewMessage = false },
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
             title = { Text("پیام جدید") },
             text = {
-                OutlinedTextField(
-                    number, { number = it }, Modifier.fillMaxWidth(),
-                    label = { Text("شماره یا نام فرستنده") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone),
-                )
+                Column {
+                    // صفحه‌کلید متنی تا هم نام و هم شماره قابل جستجو باشد
+                    OutlinedTextField(
+                        number, { number = it }, Modifier.fillMaxWidth(),
+                        label = { Text("شماره یا نام مخاطب") }, singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                    )
+                    if (matches.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                            items(matches, key = { it.key }) { ct ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable { showNewMessage = false; onOpen(ct.key) }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ContactAvatar(ct.photo, 36.dp) {
+                                        Box(
+                                            Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) { Text(ct.name.take(1), color = MaterialTheme.colorScheme.onPrimaryContainer) }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(ct.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(ct.number, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val key = TextNorm.normalizeSender(number)
-                    if (key.isEmpty()) toast(ctx, "شماره را وارد کنید") else { showNewMessage = false; onOpen(key) }
+                    when {
+                        matches.size == 1 -> { showNewMessage = false; onOpen(matches[0].key) }
+                        key.isEmpty() || key.none { it.isDigit() } -> toast(ctx, "شماره را وارد کنید یا مخاطب را از فهرست انتخاب کنید")
+                        else -> { showNewMessage = false; onOpen(key) }
+                    }
                 }) { Text("شروع گفتگو") }
             },
             dismissButton = { TextButton(onClick = { showNewMessage = false }) { Text("انصراف") } },
@@ -399,16 +439,18 @@ private fun EmptyMessages(text: String) {
 }
 
 @Composable
-private fun ConversationRow(c: Conversation, onClick: () -> Unit) {
+private fun ConversationRow(c: Conversation, photo: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(
-            Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        ContactAvatar(photo, 44.dp) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -574,6 +616,7 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
     Screen(
         title,
         onBack = onBack,
+        centerTitle = true,
         actions = {
             IconButton(onClick = onOpenProfile) { Icon(Icons.Default.Person, contentDescription = "پروفایل فرستنده") }
         },
@@ -621,7 +664,7 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                             modifier = Modifier.padding(end = 6.dp),
                         ) {
                             Text(
-                                "سیم ${(current?.slot ?: 0) + 1}",
+                                current?.name?.takeIf { it.isNotBlank() } ?: "سیم ${(current?.slot ?: 0) + 1}",
                                 Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
