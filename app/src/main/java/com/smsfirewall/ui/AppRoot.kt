@@ -86,7 +86,7 @@ fun AppRoot(
 
     val conversations by vm.conversations.collectAsState()
     val quarantine by vm.quarantine.collectAsState()
-    val unreadTotal = conversations.sumOf { it.unread }
+    val unreadTotal by vm.unreadTotal.collectAsState()
 
     val topRoutes = setOf("conversations", "contacts")
     val showBottomBar = route == null || route in topRoutes
@@ -176,10 +176,21 @@ fun AppRoot(
                     ContactsScreen(vm = vm, onOpen = { nav.navigate("thread/" + Uri.encode(it)) }, onOpenDrawer = { openDrawer() })
                 }
                 composable("thread/{key}") { e ->
+                    val k = Uri.decode(e.arguments?.getString("key") ?: "")
                     ThreadScreen(
-                        key = Uri.decode(e.arguments?.getString("key") ?: ""),
+                        key = k,
                         vm = vm,
                         onBack = { nav.popBackStack() },
+                        onOpenProfile = { nav.navigate("profile/" + Uri.encode(k)) { launchSingleTop = true } },
+                    )
+                }
+                composable("profile/{key}") { e ->
+                    val k = Uri.decode(e.arguments?.getString("key") ?: "")
+                    ProfileScreen(
+                        key = k,
+                        vm = vm,
+                        onBack = { nav.popBackStack() },
+                        onOpenThread = { nav.popBackStack() },
                     )
                 }
                 composable("filters") {

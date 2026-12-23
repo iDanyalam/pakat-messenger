@@ -37,8 +37,6 @@ data class Conversation(
     val contactName: String? = null,
     /** متن چند پیام آخر گفتگو (برای تشخیص بهتر گروه، مثلاً بانک). */
     val recentText: String = "",
-    /** متن نرمال‌شده‌ی همه‌ی پیام‌های گفتگو (برای جستجو در کل تاریخچه). */
-    val searchText: String = "",
 ) {
     val title: String get() = contactName?.takeIf { it.isNotBlank() } ?: address
     val isContact: Boolean get() = !contactName.isNullOrBlank()
@@ -124,8 +122,6 @@ object ContactBook {
 }
 
 object SmsStore {
-    private const val MAX_ROWS = 5000
-
     private val PROJECTION = arrayOf(
         Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE,
         Telephony.Sms.TYPE, Telephony.Sms.READ, Telephony.Sms.THREAD_ID, Telephony.Sms.SUBSCRIPTION_ID,
@@ -139,21 +135,37 @@ object SmsStore {
 
     fun keyOf(address: String): String = senderKeyCache.getOrPut(address) { TextNorm.normalizeSender(address) }
 
-    private fun query(ctx: Context, selection: String? = null, args: Array<String>? = null, limit: Int = MAX_ROWS, ascending: Boolean = false): List<SmsItem> {
+    /** اندازه‌ی هر صفحه: ۵۰ فرستنده در فهرست اصلی و ۵۰ پیام در هر گفتگو. */
+    const val PAGE_SIZE = 50
+    private const val SCAN_CHUNK = 250
+
+    private fun readCursor(c: android.database.Cursor): SmsItem = SmsItem(
+        c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), c.getInt(4), c.getInt(5) == 1,
+        threadId = c.getLong(6),
+        subId = if (c.isNull(7)) -1 else c.getInt(7),
+    )
+
+    /**
+     * خواندن یک بازه از پیام‌ها (offset/limit) تا هیچ‌وقت کل صندوق در حافظه نباشد.
+     * ابتدا LIMIT/OFFSET در خود کوئری؛ اگر سازنده‌ی گوشی پشتیبانی نکند، پرش با Cursor.
+     */
+    private fun queryRange(
+        ctx: Context, selection: String?, args: Array<String>?, offset: Int, limit: Int, ascending: Boolean = false,
+    ): List<SmsItem> {
         if (ctx.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return emptyList()
-        val out = ArrayList<SmsItem>()
+        val order = "${Telephony.Sms.DATE} ${if (ascending) "ASC" else "DESC"}"
+        val out = ArrayList<SmsItem>(minOf(limit, 512))
         try {
-            ctx.contentResolver.query(
-                Telephony.Sms.CONTENT_URI, PROJECTION, selection, args,
-                "${Telephony.Sms.DATE} ${if (ascending) "ASC" else "DESC"}",
-            )?.use { c ->
-                while (c.moveToNext() && out.size < limit) {
-                    out += SmsItem(
-                        c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), c.getInt(4), c.getInt(5) == 1,
-                        threadId = c.getLong(6),
-                        subId = if (c.isNull(7)) -1 else c.getInt(7),
-                    )
-                }
+            ctx.contentResolver.query(Telephony.Sms.CONTENT_URI, PROJECTION, selection, args, "$order LIMIT $limit OFFSET $offset")
+                ?.use { c -> while (c.moveToNext() && out.size < limit) out += readCursor(c) }
+            return out
+        } catch (e: Exception) {
+            out.clear()
+        }
+        try {
+            ctx.contentResolver.query(Telephony.Sms.CONTENT_URI, PROJECTION, selection, args, order)?.use { c ->
+                if (offset > 0 && !c.moveToPosition(offset - 1)) return out
+                while (c.moveToNext() && out.size < limit) out += readCursor(c)
             }
         } catch (e: Exception) {
             // دسترسی/سرویس در دسترس نیست
@@ -161,40 +173,131 @@ object SmsStore {
         return out
     }
 
-    private fun readAll(ctx: Context): List<SmsItem> = query(ctx)
+    /** نتیجه‌ی یک صفحه از فهرست گفتگوها. */
+    data class ConversationPage(val items: List<Conversation>, val hasMore: Boolean)
 
-    fun conversations(ctx: Context): List<Conversation> {
+    private class Acc(val first: SmsItem) {
+        var count = 0
+        val recent = ArrayList<String>(3)
+        val threads = HashSet<Long>()
+    }
+
+    /**
+     * فقط `wanted` فرستنده‌ی آخر را می‌سازد؛ پیام‌ها تکه‌تکه (۲۵۰تایی) خوانده می‌شوند
+     * و به‌محض پیدا شدن فرستنده‌ی بعدی، خواندن متوقف می‌شود.
+     */
+    fun conversations(ctx: Context, wanted: Int = PAGE_SIZE): ConversationPage {
         val contacts = ContactBook.load(ctx)
-        val grouped = readAll(ctx).groupBy { keyOf(it.address) }
-        threadIndex = grouped.mapValues { (_, items) -> items.mapTo(HashSet()) { it.threadId }.filterTo(HashSet()) { it >= 0 } }
-        return grouped.map { (key, items) ->
+        val acc = LinkedHashMap<String, Acc>()
+        var offset = 0
+        var hasMore = false
+        scan@ while (true) {
+            val chunk = queryRange(ctx, null, null, offset, SCAN_CHUNK)
+            for (m in chunk) {
+                val key = keyOf(m.address)
+                var a = acc[key]
+                if (a == null) {
+                    if (acc.size >= wanted) { hasMore = true; break@scan }
+                    a = Acc(m); acc[key] = a
+                }
+                a.count++
+                if (a.recent.size < 3) a.recent += m.body
+                if (m.threadId >= 0) a.threads += m.threadId
+            }
+            if (chunk.size < SCAN_CHUNK) break
+            offset += chunk.size
+        }
+        val unread = unreadByKey(ctx)
+        threadIndex = threadIndex + acc.mapValues { it.value.threads }
+        val items = acc.map { (key, a) ->
             Conversation(
                 key = key,
-                address = items.first().address,
-                last = items.first(),
-                count = items.size,
-                unread = items.count { !it.read && !it.isOutgoing },
+                address = a.first.address,
+                last = a.first,
+                count = a.count,
+                unread = unread[key] ?: 0,
                 contactName = contacts[key],
-                recentText = items.take(3).joinToString(" ") { it.body },
-                searchText = TextNorm.normalize(items.joinToString("\n") { it.body }),
+                recentText = a.recent.joinToString(" "),
             )
-        }.sortedByDescending { it.last.date }
+        }
+        return ConversationPage(items, hasMore)
+    }
+
+    /** تعداد پیام‌های خوانده‌نشده به تفکیک فرستنده (فقط ردیف‌های خوانده‌نشده خوانده می‌شوند). */
+    fun unreadByKey(ctx: Context): Map<String, Int> {
+        if (ctx.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return emptyMap()
+        val out = HashMap<String, Int>()
+        try {
+            ctx.contentResolver.query(
+                Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.ADDRESS),
+                "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}", null, null,
+            )?.use { c -> while (c.moveToNext()) { val k = keyOf(c.getString(0) ?: ""); out[k] = (out[k] ?: 0) + 1 } }
+        } catch (e: Exception) {
+        }
+        return out
+    }
+
+    /** جستجو در کل تاریخچه مستقیماً در دیتابیس پیامک (بدون بارگذاری همه‌ی پیام‌ها). */
+    fun search(ctx: Context, raw: String, limit: Int = 400): List<Conversation> {
+        val q = raw.trim()
+        if (q.isEmpty()) return emptyList()
+        val contacts = ContactBook.load(ctx)
+        val variants = linkedSetOf(q, TextNorm.normalize(q))
+        val sel = variants.joinToString(" OR ") { "${Telephony.Sms.BODY} LIKE ? OR ${Telephony.Sms.ADDRESS} LIKE ?" }
+        val args = variants.flatMap { listOf("%$it%", "%$it%") }.toTypedArray()
+        val rows = queryRange(ctx, sel, args, 0, limit)
+        // تطبیق با نام مخاطب
+        val nq = TextNorm.normalize(q)
+        val nameKeys = contacts.filter { TextNorm.normalize(it.value).contains(nq) }.keys
+        val unread = unreadByKey(ctx)
+        val byKey = LinkedHashMap<String, MutableList<SmsItem>>()
+        rows.forEach { byKey.getOrPut(keyOf(it.address)) { ArrayList() } += it }
+        val result = byKey.map { (key, items) ->
+            Conversation(key, items.first().address, items.first(), items.size, unread[key] ?: 0, contacts[key], items.take(3).joinToString(" ") { it.body })
+        }.toMutableList()
+        val missing = nameKeys - byKey.keys
+        missing.take(30).forEach { key ->
+            val last = threadPage(ctx, key, 0, 1).items.firstOrNull() ?: return@forEach
+            result += Conversation(key, last.address, last, 1, unread[key] ?: 0, contacts[key], last.body)
+        }
+        return result.sortedByDescending { it.last.date }
+    }
+
+    /** پیدا کردن threadهای یک فرستنده (فقط وقتی نمایه هنوز ساخته نشده، مثلاً بازشدن از اعلان). */
+    fun threadIdsFor(ctx: Context, key: String): Set<Long> {
+        threadIndex[key]?.takeIf { it.isNotEmpty() }?.let { return it }
+        if (ctx.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return emptySet()
+        val found = HashSet<Long>()
+        try {
+            ctx.contentResolver.query(
+                Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.THREAD_ID), null, null, null,
+            )?.use { c -> while (c.moveToNext()) if (keyOf(c.getString(0) ?: "") == key) found += c.getLong(1) }
+        } catch (e: Exception) {
+        }
+        if (found.isNotEmpty()) threadIndex = threadIndex + (key to found)
+        return found
     }
 
     private fun threadSelection(ids: Set<Long>): String = "${Telephony.Sms.THREAD_ID} IN (${ids.joinToString(",")})"
 
-    /** پیام‌های یک گفتگو؛ در حالت عادی فقط همان thread از دیتابیس خوانده می‌شود. */
-    fun thread(ctx: Context, key: String): List<SmsItem> {
-        val ids = threadIndex[key]
-        if (!ids.isNullOrEmpty()) {
-            val items = query(ctx, threadSelection(ids), null, Int.MAX_VALUE, ascending = true)
-            if (items.isNotEmpty()) return items
-        }
-        // نمایه هنوز ساخته نشده: یک‌بار کل صندوق را بخوان و نمایه را بساز
-        val all = readAll(ctx).filter { keyOf(it.address) == key }
-        val found = all.mapTo(HashSet()) { it.threadId }.filterTo(HashSet()) { it >= 0 }
-        if (found.isNotEmpty()) threadIndex = threadIndex + (key to found)
-        return all.sortedBy { it.date }
+    data class ThreadPage(val items: List<SmsItem>, val hasMore: Boolean)
+
+    /** یک صفحه از پیام‌های گفتگو، جدیدترین اول. */
+    fun threadPage(ctx: Context, key: String, offset: Int, limit: Int = PAGE_SIZE): ThreadPage {
+        val ids = threadIdsFor(ctx, key)
+        if (ids.isEmpty()) return ThreadPage(emptyList(), false)
+        val items = queryRange(ctx, threadSelection(ids), null, offset, limit + 1)
+        return ThreadPage(items.take(limit), items.size > limit)
+    }
+
+    /** پیام‌های خوانده‌نشده‌ی یک فرستنده (برای اعلان)، جدیدترین اول. */
+    fun unreadOf(ctx: Context, key: String, limit: Int = 6): List<SmsItem> {
+        val ids = threadIdsFor(ctx, key)
+        if (ids.isEmpty()) return emptyList()
+        return queryRange(
+            ctx, "${threadSelection(ids)} AND ${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}",
+            null, 0, limit,
+        )
     }
 
     private val readValues: ContentValues
@@ -202,23 +305,16 @@ object SmsStore {
 
     /** @return true اگر حداقل یک پیام خوانده‌نشده در این گفتگو خوانده شد. (یک update گروهی به‌جای حلقه) */
     fun markRead(ctx: Context, key: String): Boolean {
+        Notifier.cancel(ctx, key)
         if (!DefaultSms.isDefault(ctx)) return false
-        val ids = threadIndex[key]
+        val ids = threadIdsFor(ctx, key)
         return try {
-            if (!ids.isNullOrEmpty()) {
+            if (ids.isNotEmpty()) {
                 ctx.contentResolver.update(
                     Telephony.Sms.CONTENT_URI, readValues,
                     "${threadSelection(ids)} AND ${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}", null,
                 ) > 0
-            } else {
-                var changed = false
-                query(ctx, "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}")
-                    .filter { keyOf(it.address) == key }
-                    .forEach {
-                        if (ctx.contentResolver.update(ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, it.id), readValues, null, null) > 0) changed = true
-                    }
-                changed
-            }
+            } else false
         } catch (e: Exception) {
             false
         }
@@ -230,6 +326,7 @@ object SmsStore {
      */
     fun markAllRead(ctx: Context): Int {
         if (!DefaultSms.isDefault(ctx)) return -1
+        Notifier.cancelAllSms(ctx)
         return try {
             ctx.contentResolver.update(
                 Telephony.Sms.CONTENT_URI, readValues,
