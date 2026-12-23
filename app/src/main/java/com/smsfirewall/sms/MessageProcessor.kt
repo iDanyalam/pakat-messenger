@@ -19,7 +19,7 @@ import com.smsfirewall.engine.Disposition
 import com.smsfirewall.engine.SmsMessage
 
 object MessageProcessor {
-    suspend fun process(ctx: Context, sender: String, body: String, sentAt: Long) {
+    suspend fun process(ctx: Context, sender: String, body: String, sentAt: Long, subId: Int = -1) {
         Graph.init(ctx)
         val repo = Graph.repo
         repo.seedIfNeeded(ctx)
@@ -32,7 +32,7 @@ object MessageProcessor {
             null // خطای غیرمنتظره: پیامک هرگز نباید گم شود
         }
         if (d == null) {
-            insertIntoInbox(ctx, sender, body, now, sentAt, read = false)
+            insertIntoInbox(ctx, sender, body, now, sentAt, read = false, subId = subId)
             Notifier.showSms(ctx, sender, body, silent = false)
             RefreshBus.ping()
             return
@@ -40,7 +40,7 @@ object MessageProcessor {
 
         when (d.disposition) {
             Disposition.ALLOW -> {
-                insertIntoInbox(ctx, sender, body, now, sentAt, d.markRead)
+                insertIntoInbox(ctx, sender, body, now, sentAt, d.markRead, subId)
                 if (!d.suppressNotification && !d.markRead) Notifier.showSms(ctx, sender, body, silent = d.mute)
             }
             Disposition.SPAM -> store(d, sender, body, now, FOLDER_SPAM)
@@ -68,7 +68,7 @@ object MessageProcessor {
         )
     }
 
-    fun insertIntoInbox(ctx: Context, sender: String, body: String, receivedAt: Long, sentAt: Long, read: Boolean): Boolean = try {
+    fun insertIntoInbox(ctx: Context, sender: String, body: String, receivedAt: Long, sentAt: Long, read: Boolean, subId: Int = -1): Boolean = try {
         val v = ContentValues().apply {
             put(Telephony.Sms.ADDRESS, sender)
             put(Telephony.Sms.BODY, body)
@@ -76,6 +76,7 @@ object MessageProcessor {
             put(Telephony.Sms.DATE_SENT, sentAt)
             put(Telephony.Sms.READ, if (read) 1 else 0)
             put(Telephony.Sms.SEEN, if (read) 1 else 0)
+            if (subId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, subId)
         }
         ctx.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, v) != null
     } catch (e: Exception) {

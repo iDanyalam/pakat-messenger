@@ -11,9 +11,20 @@ import android.provider.ContactsContract
 import android.provider.Settings
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import com.smsfirewall.engine.TextNorm
 
-data class SmsItem(val id: Long, val address: String, val body: String, val date: Long, val type: Int, val read: Boolean) {
+data class SmsItem(
+    val id: Long,
+    val address: String,
+    val body: String,
+    val date: Long,
+    val type: Int,
+    val read: Boolean,
+    val threadId: Long = -1L,
+    /** شناسه‌ی سیم‌کارتی که پیام با آن دریافت/ارسال شده (‎-1‎ = نامشخص). */
+    val subId: Int = -1,
+) {
     val isOutgoing: Boolean get() = type != Telephony.Sms.MESSAGE_TYPE_INBOX
 }
 
@@ -115,17 +126,33 @@ object ContactBook {
 object SmsStore {
     private const val MAX_ROWS = 5000
 
-    private fun readAll(ctx: Context): List<SmsItem> {
+    private val PROJECTION = arrayOf(
+        Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE,
+        Telephony.Sms.TYPE, Telephony.Sms.READ, Telephony.Sms.THREAD_ID, Telephony.Sms.SUBSCRIPTION_ID,
+    )
+
+    /** نگاشت کلید گفتگو ← شناسه‌های thread سیستم (برای بازکردن سریع گفتگو بدون خواندن کل صندوق). */
+    @Volatile private var threadIndex: Map<String, Set<Long>> = emptyMap()
+
+    /** کش نرمال‌سازی شماره‌ها (هر آدرس فقط یک‌بار نرمال می‌شود). */
+    private val senderKeyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun keyOf(address: String): String = senderKeyCache.getOrPut(address) { TextNorm.normalizeSender(address) }
+
+    private fun query(ctx: Context, selection: String? = null, args: Array<String>? = null, limit: Int = MAX_ROWS, ascending: Boolean = false): List<SmsItem> {
         if (ctx.checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return emptyList()
         val out = ArrayList<SmsItem>()
         try {
             ctx.contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.READ),
-                null, null, "${Telephony.Sms.DATE} DESC",
+                Telephony.Sms.CONTENT_URI, PROJECTION, selection, args,
+                "${Telephony.Sms.DATE} ${if (ascending) "ASC" else "DESC"}",
             )?.use { c ->
-                while (c.moveToNext() && out.size < MAX_ROWS) {
-                    out += SmsItem(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), c.getInt(4), c.getInt(5) == 1)
+                while (c.moveToNext() && out.size < limit) {
+                    out += SmsItem(
+                        c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), c.getInt(4), c.getInt(5) == 1,
+                        threadId = c.getLong(6),
+                        subId = if (c.isNull(7)) -1 else c.getInt(7),
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -134,9 +161,13 @@ object SmsStore {
         return out
     }
 
+    private fun readAll(ctx: Context): List<SmsItem> = query(ctx)
+
     fun conversations(ctx: Context): List<Conversation> {
         val contacts = ContactBook.load(ctx)
-        return readAll(ctx).groupBy { TextNorm.normalizeSender(it.address) }.map { (key, items) ->
+        val grouped = readAll(ctx).groupBy { keyOf(it.address) }
+        threadIndex = grouped.mapValues { (_, items) -> items.mapTo(HashSet()) { it.threadId }.filterTo(HashSet()) { it >= 0 } }
+        return grouped.map { (key, items) ->
             Conversation(
                 key = key,
                 address = items.first().address,
@@ -150,60 +181,75 @@ object SmsStore {
         }.sortedByDescending { it.last.date }
     }
 
-    fun thread(ctx: Context, key: String): List<SmsItem> =
-        readAll(ctx).filter { TextNorm.normalizeSender(it.address) == key }.sortedBy { it.date }
+    private fun threadSelection(ids: Set<Long>): String = "${Telephony.Sms.THREAD_ID} IN (${ids.joinToString(",")})"
 
-    /** علامت‌زدن یک ردیف به‌عنوان خوانده‌شده (اول از مسیر sms، در صورت نیاز از inbox). */
-    private fun markRowRead(ctx: Context, id: Long): Boolean {
-        val v = ContentValues().apply { put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1) }
-        val n1 = try {
-            ctx.contentResolver.update(ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, id), v, null, null)
-        } catch (e: Exception) {
-            0
+    /** پیام‌های یک گفتگو؛ در حالت عادی فقط همان thread از دیتابیس خوانده می‌شود. */
+    fun thread(ctx: Context, key: String): List<SmsItem> {
+        val ids = threadIndex[key]
+        if (!ids.isNullOrEmpty()) {
+            val items = query(ctx, threadSelection(ids), null, Int.MAX_VALUE, ascending = true)
+            if (items.isNotEmpty()) return items
         }
-        if (n1 > 0) return true
-        val n2 = try {
-            ctx.contentResolver.update(ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, id), v, null, null)
-        } catch (e: Exception) {
-            0
-        }
-        return n2 > 0
+        // نمایه هنوز ساخته نشده: یک‌بار کل صندوق را بخوان و نمایه را بساز
+        val all = readAll(ctx).filter { keyOf(it.address) == key }
+        val found = all.mapTo(HashSet()) { it.threadId }.filterTo(HashSet()) { it >= 0 }
+        if (found.isNotEmpty()) threadIndex = threadIndex + (key to found)
+        return all.sortedBy { it.date }
     }
 
-    /** @return true اگر حداقل یک پیام خوانده‌نشده در این گفتگو خوانده شد. */
+    private val readValues: ContentValues
+        get() = ContentValues().apply { put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1) }
+
+    /** @return true اگر حداقل یک پیام خوانده‌نشده در این گفتگو خوانده شد. (یک update گروهی به‌جای حلقه) */
     fun markRead(ctx: Context, key: String): Boolean {
         if (!DefaultSms.isDefault(ctx)) return false
-        var changed = false
-        try {
-            readAll(ctx)
-                .filter { !it.read && !it.isOutgoing && TextNorm.normalizeSender(it.address) == key }
-                .forEach { if (markRowRead(ctx, it.id)) changed = true }
+        val ids = threadIndex[key]
+        return try {
+            if (!ids.isNullOrEmpty()) {
+                ctx.contentResolver.update(
+                    Telephony.Sms.CONTENT_URI, readValues,
+                    "${threadSelection(ids)} AND ${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}", null,
+                ) > 0
+            } else {
+                var changed = false
+                query(ctx, "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}")
+                    .filter { keyOf(it.address) == key }
+                    .forEach {
+                        if (ctx.contentResolver.update(ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, it.id), readValues, null, null) > 0) changed = true
+                    }
+                changed
+            }
         } catch (e: Exception) {
+            false
         }
-        return changed
     }
 
     /**
-     * خواندن همه‌ی پیام‌های خوانده‌نشده‌ی صندوق ورودی.
+     * خواندن همه‌ی پیام‌های خوانده‌نشده‌ی صندوق ورودی (یک update گروهی).
      * @return تعداد پیام‌های خوانده‌شده، یا ‎-1‎ اگر برنامه پیش‌فرض پیامک نباشد.
      */
     fun markAllRead(ctx: Context): Int {
         if (!DefaultSms.isDefault(ctx)) return -1
-        var changed = 0
-        try {
-            readAll(ctx)
-                .filter { !it.read && !it.isOutgoing }
-                .forEach { if (markRowRead(ctx, it.id)) changed++ }
+        return try {
+            ctx.contentResolver.update(
+                Telephony.Sms.CONTENT_URI, readValues,
+                "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}", null,
+            )
         } catch (e: Exception) {
+            0
         }
-        return changed
     }
 
-    /** @return true اگر ارسال آغاز شد. */
-    fun send(ctx: Context, to: String, text: String): Boolean {
+    /**
+     * ارسال پیامک.
+     * @param subId شناسه‌ی سیم‌کارت؛ ‎-1‎ یعنی سیم‌کارت پیش‌فرض گوشی.
+     * @return true اگر ارسال آغاز شد.
+     */
+    fun send(ctx: Context, to: String, text: String, subId: Int = -1): Boolean {
         if (text.isBlank() || ctx.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return false
         return try {
-            val sm = ctx.getSystemService(SmsManager::class.java)
+            val base = ctx.getSystemService(SmsManager::class.java)
+            val sm = if (subId >= 0) base.createForSubscriptionId(subId) else base
             val parts = sm.divideMessage(text)
             if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
             else sm.sendTextMessage(to, null, text, null, null)
@@ -213,11 +259,40 @@ object SmsStore {
                 put(Telephony.Sms.DATE, System.currentTimeMillis())
                 put(Telephony.Sms.READ, 1)
                 put(Telephony.Sms.SEEN, 1)
+                if (subId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, subId)
             }
             try { ctx.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, v) } catch (e: Exception) { }
             true
         } catch (e: Exception) {
             false
         }
+    }
+}
+
+/** یک سیم‌کارت فعال گوشی. */
+data class SimCard(val subId: Int, val slot: Int, val label: String)
+
+object SimCards {
+    /** سیم‌کارت‌های فعال (نیازمند مجوز READ_PHONE_STATE). */
+    fun active(ctx: Context): List<SimCard> {
+        if (ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return emptyList()
+        return try {
+            val sm = ctx.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
+            sm.activeSubscriptionInfoList.orEmpty()
+                .sortedBy { it.simSlotIndex }
+                .map { info ->
+                    val name = (info.displayName?.toString()?.takeIf { it.isNotBlank() } ?: info.carrierName?.toString()).orEmpty()
+                    SimCard(info.subscriptionId, info.simSlotIndex, "سیم ${info.simSlotIndex + 1}" + if (name.isNotBlank()) " · $name" else "")
+                }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** سیم‌کارت پیش‌فرض پیامک گوشی (‎-1‎ اگر تعیین نشده). */
+    fun defaultSmsSubId(): Int = try {
+        SubscriptionManager.getDefaultSmsSubscriptionId()
+    } catch (e: Exception) {
+        -1
     }
 }

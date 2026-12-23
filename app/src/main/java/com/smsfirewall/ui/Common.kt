@@ -129,6 +129,8 @@ val APP_PERMISSIONS = arrayOf(
     Manifest.permission.RECEIVE_SMS,
     Manifest.permission.READ_CONTACTS,
     Manifest.permission.POST_NOTIFICATIONS,
+    // برای فهرست سیم‌کارت‌ها و انتخاب سیم هنگام ارسال
+    Manifest.permission.READ_PHONE_STATE,
 )
 
 /** کارت وضعیت «برنامه‌ی پیش‌فرض پیامک» + دکمه‌ی درخواست نقش و مجوزها. */

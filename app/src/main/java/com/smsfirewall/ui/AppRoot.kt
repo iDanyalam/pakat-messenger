@@ -275,7 +275,7 @@ private fun DrawerContent(
             }
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("پیامک حرفه‌ای", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                Text("پیام", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
                 Text("نسخه $versionName", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -343,7 +343,7 @@ private fun DrawerContent(
                 Text("اطلاعات توسعه‌دهنده", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             }
             Spacer(Modifier.height(6.dp))
-            Text("توسعه‌دهنده: تیم پیامک حرفه‌ای", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("توسعه‌دهنده: تیم پیام", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("نسخه‌ی برنامه: $versionName", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 "پردازش کاملاً آفلاین روی همین دستگاه انجام می‌شود؛ بدون اینترنت و بدون ارسال پیام‌ها.",

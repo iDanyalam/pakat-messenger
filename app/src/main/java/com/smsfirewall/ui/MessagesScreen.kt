@@ -61,6 +61,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,6 +84,8 @@ import com.smsfirewall.sms.Conversation
 import com.smsfirewall.sms.DefaultSms
 import com.smsfirewall.sms.SmsItem
 import com.smsfirewall.sms.SmsStore
+import com.smsfirewall.sms.SimCard
+import com.smsfirewall.sms.SimCards
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -116,6 +119,7 @@ fun MessagesScreen(
 
     val canRead = ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
+    val isLoading by vm.loading.collectAsState()
 
     LaunchedEffect(busTick) {
         isDefault = DefaultSms.isDefault(ctx)
@@ -174,7 +178,7 @@ fun MessagesScreen(
     }
 
     Screen(
-        title = "پیامک حرفه‌ای",
+        title = "پیام",
         onMenu = onOpenDrawer,
         fab = {
             FloatingActionButton(
@@ -248,6 +252,9 @@ fun MessagesScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     !canRead -> PermissionPrompt { permLauncher.launch(APP_PERMISSIONS) }
+                    isLoading && conversations.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.CircularProgressIndicator()
+                    }
                     visible.isEmpty() -> EmptyMessages(
                         text = when {
                             conversations.isEmpty() -> "پیامی وجود ندارد."
@@ -512,6 +519,18 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit) {
     }
     val address = items.firstOrNull()?.address ?: key
     val title = contacts.firstOrNull { it.key == key }?.name ?: address
+
+    // سیم‌کارت‌ها: پیش‌فرض = سیمی که آخرین پیام این گفتگو با آن رد و بدل شده، وگرنه سیم پیش‌فرض پیامک گوشی
+    val sims by produceState(initialValue = emptyList<SimCard>(), version) {
+        value = withContext(Dispatchers.IO) { SimCards.active(ctx) }
+    }
+    var chosenSub by remember(key) { mutableStateOf<Int?>(null) }
+    val autoSub = remember(items, sims) {
+        val ids = sims.map { it.subId }.toSet()
+        items.lastOrNull { it.subId in ids }?.subId ?: SimCards.defaultSmsSubId().takeIf { it in ids } ?: sims.firstOrNull()?.subId ?: -1
+    }
+    val activeSub = chosenSub?.takeIf { id -> sims.any { it.subId == id } } ?: autoSub
+    var simMenu by remember { mutableStateOf(false) }
     Screen(title, onBack = onBack) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
             if (items.isEmpty()) {
@@ -544,13 +563,39 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (sims.size > 1) {
+                    Box {
+                        val current = sims.firstOrNull { it.subId == activeSub }
+                        Surface(
+                            onClick = { simMenu = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.padding(end = 6.dp),
+                        ) {
+                            Text(
+                                "سیم ${(current?.slot ?: 0) + 1}",
+                                Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        DropdownMenu(expanded = simMenu, onDismissRequest = { simMenu = false }) {
+                            sims.forEach { sim ->
+                                DropdownMenuItem(
+                                    text = { Text(sim.label + if (sim.subId == activeSub) "  ✔" else "") },
+                                    onClick = { chosenSub = sim.subId; simMenu = false },
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     text, { text = it }, Modifier.weight(1f),
                     placeholder = { Text("پیام…") }, maxLines = 4, shape = RoundedCornerShape(22.dp),
                 )
                 IconButton(onClick = {
                     if (!DefaultSms.isDefault(ctx)) toast(ctx, "ارسال و ذخیره‌ی پیام نیازمند پیش‌فرض بودن برنامه است")
-                    else if (SmsStore.send(ctx, address, text)) { text = ""; tick++; vm.refresh() }
+                    else if (SmsStore.send(ctx, address, text, if (sims.size > 1) activeSub else -1)) { text = ""; tick++; vm.refresh() }
                     else toast(ctx, "ارسال انجام نشد")
                 }) { Icon(Icons.Default.Send, contentDescription = "ارسال", tint = MaterialTheme.colorScheme.primary) }
             }

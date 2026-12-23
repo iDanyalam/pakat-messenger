@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,6 +65,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** با هر بار تغییر «برنامه‌ی پیش‌فرض پیامک» در تنظیمات همگام می‌شود. */
     val defaultSmsVersion = MutableStateFlow(0)
 
+    /**
+     * درخواست‌های به‌روزرسانی (از observer، اعلان، صفحه‌ها و ...) در یک صف ادغام می‌شوند:
+     * چند سیگنال پشت‌سرهم فقط یک بار خواندن انجام می‌دهد و خواندن قدیمی با سیگنال جدید لغو می‌شود.
+     * قبلاً هر سیگنال یک خواندن کامل موازی از صندوق پیامک راه می‌انداخت که علت اصلی کندی بود.
+     */
+    private val refreshRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+
+    /** true تا وقتی اولین بارگذاری فهرست گفتگوها تمام نشده. */
+    val loading = MutableStateFlow(true)
+
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             refresh()
@@ -82,7 +97,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.purgeOld()
         }
         registerObservers()
-        refresh()
+        startRefreshLoop()
+        // اولین بارگذاری بدون تأخیر
+        viewModelScope.launch { loadNow() }
     }
 
     private fun registerObservers() {
@@ -107,17 +124,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 
-    /** خواندن دوباره‌ی پیامک‌ها و مخاطبین از گوشی (هم بلافاصله و هم با هر تغییر). */
-    fun refresh() {
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun startRefreshLoop() {
         viewModelScope.launch {
-            val app = getApplication<Application>()
-            val convs = withContext(Dispatchers.IO) { SmsStore.conversations(app) }
-            val cts = withContext(Dispatchers.IO) { ContactBook.loadEntries(app) }
-            conversations.value = convs
-            contacts.value = cts
-            smsVersion.value = smsVersion.value + 1
-            defaultSmsVersion.value = defaultSmsVersion.value + 1
+            refreshRequests
+                .debounce(150)
+                .collectLatest { loadNow() }
         }
+    }
+
+    private suspend fun loadNow() {
+        val app = getApplication<Application>()
+        val (convs, cts) = withContext(Dispatchers.IO) { SmsStore.conversations(app) to ContactBook.loadEntries(app) }
+        conversations.value = convs
+        contacts.value = cts
+        loading.value = false
+        smsVersion.value = smsVersion.value + 1
+        defaultSmsVersion.value = defaultSmsVersion.value + 1
+    }
+
+    /** خواندن دوباره‌ی پیامک‌ها و مخاطبین از گوشی (ادغام‌شده و بدون اجرای موازی). */
+    fun refresh() {
+        refreshRequests.tryEmit(Unit)
     }
 
     fun saveRule(rule: Rule) = viewModelScope.launch { repo.saveRule(rule) }

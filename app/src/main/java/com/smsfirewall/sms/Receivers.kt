@@ -19,10 +19,12 @@ class SmsReceiver : BroadcastReceiver() {
         val sender = parts[0].displayOriginatingAddress ?: parts[0].originatingAddress ?: "unknown"
         val body = parts.joinToString("") { it.displayMessageBody ?: "" }
         val sentAt = parts[0].timestampMillis
+        // سیم‌کارتی که پیام روی آن رسیده (برای پاسخ با همان سیم)
+        val subId = intent.getIntExtra(android.telephony.SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, intent.getIntExtra("subscription", -1))
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                MessageProcessor.process(context.applicationContext, sender, body, sentAt)
+                MessageProcessor.process(context.applicationContext, sender, body, sentAt, subId)
             } finally {
                 pending.finish()
             }
