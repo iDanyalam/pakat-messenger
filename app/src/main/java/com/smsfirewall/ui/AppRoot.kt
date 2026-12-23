@@ -210,6 +210,7 @@ fun AppRoot(
                 composable("settings") {
                     SettingsScreen(vm, onBack = { nav.popBackStack() }, onSim = { nav.navigate("simulator") })
                 }
+                composable("lists") { ListsScreen(vm, onBack = { nav.popBackStack() }) }
                 composable("dashboard") { DashboardScreen(vm, onBack = { nav.popBackStack() }) }
             }
         }
@@ -307,7 +308,7 @@ private fun DrawerContent(
             DrawerItem(
                 label = "تنظیمات برنامه",
                 icon = Icons.Default.Settings,
-                subtitle = "فونت، اندازه‌ی فونت، حالت تیره/روشن/خودکار",
+                subtitle = "ظاهر، خروجی/ورودی و درباره‌ی برنامه",
                 selected = currentRoute == "settings",
             ) { onNavigate("settings") }
             DrawerItem(
@@ -316,6 +317,12 @@ private fun DrawerContent(
                 subtitle = "قوانین فیلتر و دسته‌بندی پیام‌ها",
                 selected = currentRoute == "filters",
             ) { onNavigate("filters") }
+            DrawerItem(
+                label = "فهرست‌ها",
+                icon = Icons.AutoMirrored.Filled.List,
+                subtitle = "فهرست سفید و سیاه، کلمات تبلیغاتی، گروه‌ها",
+                selected = currentRoute == "lists",
+            ) { onNavigate("lists") }
             DrawerItem(
                 label = "قرنطینه",
                 icon = Icons.Default.Warning,
