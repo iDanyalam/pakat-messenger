@@ -4,7 +4,7 @@
 
 **پیام** (Payam) یک برنامه‌ی کامل پیامک و MMS برای اندروید است که پیام‌های تبلیغاتی، هرزنامه و مزاحم را **روی خود گوشی** و **بدون اینترنت** فیلتر می‌کند و پیام‌های بانکی، کد ورود و مخاطبین را جدا نگه می‌دارد.
 
-[![آخرین نسخه](https://img.shields.io/github/v/release/iDanyalam/pakat-security?label=%D8%A2%D8%AE%D8%B1%DB%8C%D9%86%20%D9%86%D8%B3%D8%AE%D9%87)](../../releases/latest)
+[![آخرین نسخه](https://img.shields.io/github/v/release/iDanyalam/pakat-messenger?label=%D8%A2%D8%AE%D8%B1%DB%8C%D9%86%20%D9%86%D8%B3%D8%AE%D9%87)](../../releases/latest)
 ![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84)
 ![بدون اینترنت](https://img.shields.io/badge/%D8%A7%DB%8C%D9%86%D8%AA%D8%B1%D9%86%D8%AA-%D9%86%D8%AF%D8%A7%D8%B1%D8%AF-blue)
 
