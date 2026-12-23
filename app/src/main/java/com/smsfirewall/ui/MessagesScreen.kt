@@ -2,6 +2,8 @@
 
 package com.smsfirewall.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -9,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +55,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -118,6 +122,9 @@ fun MessagesScreen(
     var searching by remember { mutableStateOf(false) }
     var hideUnreadCard by remember { mutableStateOf(false) }
     var onlyUnread by remember { mutableStateOf(false) }
+    // با فیلتر فعال، بارگذاری خودکار محدود است تا کل تاریخچه بی‌دلیل خوانده نشود
+    val filtering = onlyUnread || selectedGroup != ChatGroups.ALL
+    var autoLoads by remember(onlyUnread, selectedGroup) { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var showAddGroup by remember { mutableStateOf(false) }
     var showNewMessage by remember { mutableStateOf(false) }
@@ -264,6 +271,13 @@ fun MessagesScreen(
                     isLoading && conversations.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         androidx.compose.material3.CircularProgressIndicator()
                     }
+                    visible.isEmpty() && filtering && hasMore && !searchingActive -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("در پیام‌های اخیر موردی نیست.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { vm.loadMore() }) { Text("جستجو در پیام‌های قدیمی‌تر") }
+                        }
+                    }
                     visible.isEmpty() -> EmptyMessages(
                         text = when {
                             conversations.isEmpty() -> "پیامی وجود ندارد."
@@ -284,11 +298,21 @@ fun MessagesScreen(
                             }
                         }
                         LaunchedEffect(nearEnd, hasMore, searchingActive, visible.size) {
-                            if (nearEnd && hasMore && !searchingActive) vm.loadMore()
+                            if (nearEnd && hasMore && !searchingActive && (!filtering || autoLoads < 3)) {
+                                if (filtering) autoLoads++
+                                vm.loadMore()
+                            }
                         }
                         LazyColumn(Modifier.fillMaxSize(), state = listState) {
                             items(visible, key = { it.key }) { c ->
                                 ConversationRow(c, photos[c.key]) { onOpen(c.key) }
+                            }
+                            if (filtering && hasMore && autoLoads >= 3 && !searchingActive) {
+                                item {
+                                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                        OutlinedButton(onClick = { autoLoads = 0; vm.loadMore() }) { Text("جستجو در پیام‌های قدیمی‌تر") }
+                                    }
+                                }
                             }
                             item { Spacer(Modifier.height(84.dp)) }
                         }
@@ -574,7 +598,7 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
     var loadingOlder by remember(key) { mutableStateOf(false) }
     // بارگذاری/به‌روزرسانی جدیدترین پیام‌ها (همان تعدادی که الان نمایش داده شده، حداقل ۵۰)
     LaunchedEffect(tick, version, key) {
-        val want = maxOf(SmsStore.PAGE_SIZE, items.size)
+        val want = maxOf(SmsStore.PAGE_SIZE, items.count { !it.isMms })
         val (marked, page) = withContext(Dispatchers.IO) {
             val changed = SmsStore.markRead(ctx, key)
             changed to SmsStore.threadPage(ctx, key, 0, want)
@@ -594,13 +618,56 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
     LaunchedEffect(nearTop, hasOlder, items.size) {
         if (!nearTop || !hasOlder || loadingOlder) return@LaunchedEffect
         loadingOlder = true
-        val page = withContext(Dispatchers.IO) { SmsStore.threadPage(ctx, key, items.size) }
-        items = items + page.items.filter { n -> items.none { it.id == n.id } }
+        val smsLoaded = items.count { !it.isMms }
+        val page = withContext(Dispatchers.IO) { SmsStore.threadPage(ctx, key, smsLoaded) }
+        val have = items.mapTo(HashSet()) { it.uid }
+        items = items + page.items.filter { it.uid !in have }
         hasOlder = page.hasMore
         loadingOlder = false
     }
-    val address = items.firstOrNull()?.address ?: key
+    val address = items.firstOrNull { it.address.isNotBlank() }?.address ?: key
     val title = contacts.firstOrNull { it.key == key }?.name ?: address
+    var pendingDelete by remember { mutableStateOf<SmsItem?>(null) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    var threadMenu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    pendingDelete?.let { m ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("حذف پیام؟") },
+            text = { Text("این پیام برای همیشه از گوشی پاک می‌شود.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    if (!DefaultSms.isDefault(ctx)) { toast(ctx, "حذف نیازمند پیش‌فرض بودن برنامه است"); return@TextButton }
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { SmsStore.deleteMessage(ctx, m) }
+                        if (ok) { items = items.filter { it.uid != m.uid }; vm.refresh() } else toast(ctx, "حذف ممکن نشد")
+                    }
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("انصراف") } },
+        )
+    }
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text("حذف کل گفتگو؟") },
+            text = { Text("همه‌ی پیام‌های این گفتگو برای همیشه از گوشی پاک می‌شوند.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteAll = false
+                    if (!DefaultSms.isDefault(ctx)) { toast(ctx, "حذف نیازمند پیش‌فرض بودن برنامه است"); return@TextButton }
+                    scope.launch {
+                        withContext(Dispatchers.IO) { SmsStore.deleteConversation(ctx, key) }
+                        vm.refresh()
+                        onBack()
+                    }
+                }) { Text("حذف همه", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("انصراف") } },
+        )
+    }
 
     // سیم‌کارت‌ها: پیش‌فرض = سیمی که آخرین پیام این گفتگو با آن رد و بدل شده، وگرنه سیم پیش‌فرض پیامک گوشی
     var simTick by remember { mutableIntStateOf(0) }
@@ -624,6 +691,15 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
         centerTitle = true,
         actions = {
             IconButton(onClick = onOpenProfile) { Icon(Icons.Default.Person, contentDescription = "پروفایل فرستنده") }
+            Box {
+                IconButton(onClick = { threadMenu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "بیشتر") }
+                DropdownMenu(expanded = threadMenu, onDismissRequest = { threadMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("حذف گفتگو", color = MaterialTheme.colorScheme.error) },
+                        onClick = { threadMenu = false; confirmDeleteAll = true },
+                    )
+                }
+            }
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
@@ -640,7 +716,7 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(items.size, key = { items[it].id }) { i ->
+                    items(items.size, key = { items[it].uid }) { i ->
                         val m = items[i]
                         Column(Modifier.fillMaxWidth()) {
                             // سرتیتر روز (مثل تلگرام) بالای اولین پیام هر روز
@@ -653,7 +729,28 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                                     }
                                 }
                             }
-                            MessageBubble(m)
+                            MessageBubble(
+                                m,
+                                onCopy = {
+                                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("پیام", m.body))
+                                    toast(ctx, "کپی شد")
+                                },
+                                onForward = {
+                                    try {
+                                        ctx.startActivity(
+                                            android.content.Intent.createChooser(
+                                                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                                    .putExtra(android.content.Intent.EXTRA_TEXT, m.body),
+                                                "فوروارد پیام",
+                                            ),
+                                        )
+                                    } catch (e: Exception) {
+                                        toast(ctx, "فوروارد ممکن نشد")
+                                    }
+                                },
+                                onDelete = { pendingDelete = m },
+                            )
                         }
                     }
                 }
@@ -717,11 +814,21 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
 
 /** حباب پیام به سبک تلگرام: ساعت ریز گوشه‌ی پایین و تیک وضعیت برای پیام ارسالی. */
 @Composable
-private fun MessageBubble(m: SmsItem) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun MessageBubble(m: SmsItem, onCopy: () -> Unit = {}, onForward: () -> Unit = {}, onDelete: () -> Unit = {}) {
     val out = m.isOutgoing
+    var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth(), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (m.body.isNotBlank()) {
+                DropdownMenuItem(text = { Text("کپی متن") }, onClick = { menu = false; onCopy() })
+                DropdownMenuItem(text = { Text("فوروارد") }, onClick = { menu = false; onForward() })
+            }
+            DropdownMenuItem(text = { Text("حذف", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
+        }
         Card(
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(18.dp))
+                .combinedClickable(onClick = {}, onLongClick = { menu = true }),
             shape = RoundedCornerShape(
                 topStart = 18.dp, topEnd = 18.dp,
                 bottomStart = if (out) 18.dp else 4.dp, bottomEnd = if (out) 4.dp else 18.dp,
@@ -731,7 +838,13 @@ private fun MessageBubble(m: SmsItem) {
             ),
         ) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 5.dp)) {
-                Text(m.body, color = MaterialTheme.colorScheme.onSurface)
+                m.images.forEach { img ->
+                    MmsImage(img)
+                    Spacer(Modifier.height(4.dp))
+                }
+                if (m.body.isNotBlank() || m.images.isEmpty()) {
+                    Text(m.body.ifBlank { if (m.isMms) "پیام چندرسانه‌ای" else "" }, color = MaterialTheme.colorScheme.onSurface)
+                }
                 Row(
                     Modifier.align(Alignment.End).padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,

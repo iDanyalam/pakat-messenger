@@ -269,7 +269,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** برگرداندن پیامک قرنطینه‌شده به صندوق ورودی (فقط وقتی برنامه پیش‌فرض SMS است). */
     fun restore(m: BlockedMessage, onResult: (Boolean) -> Unit) = viewModelScope.launch {
         val ok = com.smsfirewall.sms.MessageProcessor.insertIntoInbox(
-            getApplication(), m.sender, m.body, System.currentTimeMillis(), m.timestamp, read = false,
+            getApplication(), m.sender, m.body, m.timestamp, m.timestamp, read = true,
         )
         if (ok) repo.db.blocked().delete(m.id)
         refresh()

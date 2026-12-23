@@ -32,14 +32,58 @@ class SmsReceiver : BroadcastReceiver() {
     }
 }
 
-/** MMS در نسخه‌ی ۱ پشتیبانی نمی‌شود؛ این گیرنده فقط برای واجد شرایط بودن نقش پیش‌فرض SMS لازم است. */
+/** اعلان رسیدن MMS (WAP push) ← شروع دانلود. */
 class MmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        // عمداً خالی (v1)
+        if (intent.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
+        val data = intent.getByteArrayExtra("data") ?: return
+        val subId = intent.getIntExtra(android.telephony.SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, intent.getIntExtra("subscription", -1))
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                MmsStore.onPush(context.applicationContext, data, subId)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }
 
-/** پاسخ سریع هنگام تماس ردشده؛ برای واجد شرایط بودن نقش پیش‌فرض SMS لازم است. */
+/** پایان دانلود MMS ← خواندن، فیلتر، ذخیره و اعلان. */
+class MmsDownloadReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != MmsStore.ACTION_DOWNLOADED) return
+        val code = resultCode
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                MmsStore.onDownloaded(context.applicationContext, intent, code)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+/** پاسخ سریع هنگام رد تماس («ارسال پیام» در صفحه‌ی تماس ورودی). */
 class RespondViaMessageService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val text = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val to = intent?.data?.schemeSpecificPart?.substringBefore('?')?.split(',', ';')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (text.isEmpty() || to.isEmpty()) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val app = applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                to.forEach { SmsStore.send(app, it, text) }
+            } finally {
+                stopSelf(startId)
+            }
+        }
+        return START_NOT_STICKY
+    }
 }
