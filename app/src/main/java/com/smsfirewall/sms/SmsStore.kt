@@ -425,6 +425,13 @@ object SimCards {
         }
     }
 
+    /** تعداد شیار سیم‌کارت گوشی (بدون نیاز به مجوز). */
+    fun modemCount(ctx: Context): Int = try {
+        ctx.getSystemService(android.telephony.TelephonyManager::class.java)?.activeModemCount ?: 1
+    } catch (e: Exception) {
+        1
+    }
+
     /** سیم‌کارت پیش‌فرض پیامک گوشی (‎-1‎ اگر تعیین نشده). */
     fun defaultSmsSubId(): Int = try {
         SubscriptionManager.getDefaultSmsSubscriptionId()

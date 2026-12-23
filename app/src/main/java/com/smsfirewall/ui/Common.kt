@@ -137,8 +137,6 @@ val APP_PERMISSIONS = arrayOf(
     Manifest.permission.RECEIVE_SMS,
     Manifest.permission.READ_CONTACTS,
     Manifest.permission.POST_NOTIFICATIONS,
-    // برای فهرست سیم‌کارت‌ها و انتخاب سیم هنگام ارسال
-    Manifest.permission.READ_PHONE_STATE,
 )
 
 /** کارت وضعیت «برنامه‌ی پیش‌فرض پیامک» + دکمه‌ی درخواست نقش و مجوزها. */
@@ -154,7 +152,7 @@ fun DefaultSmsCard() {
         tick++
         if (!isDefault && it.resultCode != Activity.RESULT_OK) toast(ctx, "نقش برنامه‌ی پیش‌فرض پیامک داده نشد")
     }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
+    val requestPerms = rememberPermissionRequest { tick++ }
     SectionCard {
         Text(
             if (isDefault) "✔ این برنامه، برنامه‌ی پیش‌فرض پیامک است و فیلترها روی پیامک‌های واقعی اجرا می‌شوند."
@@ -196,7 +194,7 @@ fun DefaultSmsCard() {
                     }
                 }) { Text("انتخاب به‌عنوان پیش‌فرض") }
             }
-            OutlinedButton(onClick = { permLauncher.launch(APP_PERMISSIONS) }) { Text("مجوزها") }
+            OutlinedButton(onClick = { requestPerms(APP_PERMISSIONS) }) { Text("مجوزها") }
         }
     }
 }

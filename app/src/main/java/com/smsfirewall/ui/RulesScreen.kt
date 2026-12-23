@@ -57,6 +57,7 @@ fun RulesScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (String) -> Unit,
                     RoutineAddRow("افزودن فیلتر جدید", onClick = onNew)
                 }
             }
+            item { ScanInboxCard(vm) }
             items(rules, key = { it.id }) { r ->
                 val tag = buildString {
                     append("اولویت ${r.priority}")
@@ -107,7 +108,10 @@ fun RulesScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (String) -> Unit,
                 }
             }
             item {
-                TextButton(onClick = { vm.restorePresets() }) { Text("بازگردانی فیلترهای آماده به حالت اولیه") }
+                Row {
+                    TextButton(onClick = { vm.restorePresets() }) { Text("بازگردانی فیلترهای آماده") }
+                    TextButton(onClick = { vm.clearLogs() }) { Text("پاک‌کردن گزارش‌ها") }
+                }
             }
         }
     }

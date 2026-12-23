@@ -130,22 +130,6 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
                 }
             }
 
-            // ---------- برنامه‌ی پیش‌فرض پیامک (حذف نشده) ----------
-            item { DefaultSmsCard() }
-
-            // ---------- اسکن و دسته‌بندی کل پیام‌های گوشی ----------
-            item { ScanInboxCard(vm) }
-
-            item {
-                SectionCard {
-                    Text("ابزارها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Gap()
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onSim) { Text("شبیه‌ساز") }
-                        OutlinedButton(onClick = { vm.clearLogs() }) { Text("پاک‌کردن گزارش‌ها") }
-                    }
-                }
-            }
 
             item {
                 SectionCard {
@@ -159,11 +143,6 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
                 }
             }
 
-            item { ListSection("فهرست سفید (فرستندگان مورد اعتماد)", "مثلاً 1000* یا BankMellat", LIST_WHITE, entries, vm) }
-            item { ListSection("فهرست سیاه", "شماره یا نام فرستنده", LIST_BLACK, entries, vm) }
-            item { ListSection("دامنه‌های کوتاه‌کننده‌ی لینک", "مثلاً bit.ly", LIST_SHORT, entries, vm) }
-            item { ListSection("کلمات تبلیغاتی", "عبارت تبلیغاتی", LIST_PROMO, entries, vm) }
-            item { GroupsSection(entries, vm) }
 
             item {
                 SectionCard {
@@ -212,13 +191,18 @@ private fun doImport(vm: MainViewModel, ctx: android.content.Context, text: Stri
 }
 
 @Composable
-private fun ListSection(title: String, hint: String, listName: String, entries: List<ListEntry>, vm: MainViewModel) {
+private fun ListSection(title: String, hint: String, listName: String, entries: List<ListEntry>, vm: MainViewModel, description: String = "") {
     var open by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     val mine = entries.filter { it.listName == listName }
     SectionCard {
         Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Text("$title (${mine.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.weight(1f)) {
+                Text("$title (${mine.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (description.isNotBlank()) {
+                    Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Text(if (open) "▲" else "▼")
         }
         if (open) {
@@ -271,7 +255,7 @@ private fun GroupsSection(entries: List<ListEntry>, vm: MainViewModel) {
 
 
 @Composable
-private fun ScanInboxCard(vm: MainViewModel) {
+internal fun ScanInboxCard(vm: MainViewModel) {
     val ctx = LocalContext.current
     val progress by vm.scanProgress.collectAsState()
     val result by vm.scanResult.collectAsState()
@@ -323,5 +307,28 @@ private fun ScanInboxCard(vm: MainViewModel) {
             confirmButton = { TextButton(onClick = { confirm = false; vm.startScan() }) { Text("شروع") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("انصراف") } },
         )
+    }
+}
+
+
+/** صفحه‌ی اختصاصی فهرست‌ها (از منوی کناری): فهرست سفید/سیاه، کوتاه‌کننده‌ها، کلمات تبلیغاتی و گروه‌ها. */
+@Composable
+fun ListsScreen(vm: MainViewModel, onBack: () -> Unit) {
+    val entries by vm.listEntries.collectAsState()
+    Screen("فهرست‌ها", onBack = onBack) { pad ->
+        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text(
+                    "فیلترها از این فهرست‌ها استفاده می‌کنند. هر تغییری اینجا بلافاصله روی پیام‌های بعدی اثر دارد.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item { ListSection("فهرست سفید", "مثلاً 1000* یا BankMellat", LIST_WHITE, entries, vm, "فرستندگان مطمئن؛ از فیلتر تبلیغات معاف‌اند") }
+            item { ListSection("فهرست سیاه", "شماره یا نام فرستنده", LIST_BLACK, entries, vm, "پیام‌هایشان بی‌صدا به قرنطینه می‌رود") }
+            item { ListSection("دامنه‌های کوتاه‌کننده‌ی لینک", "مثلاً bit.ly", LIST_SHORT, entries, vm, "برای شرط «لینک کوتاه‌شده»") }
+            item { ListSection("کلمات تبلیغاتی", "عبارت تبلیغاتی", LIST_PROMO, entries, vm, "برای شرط «شامل کلمات تبلیغاتی» و گروه تبلیغات") }
+            item { GroupsSection(entries, vm) }
+        }
     }
 }

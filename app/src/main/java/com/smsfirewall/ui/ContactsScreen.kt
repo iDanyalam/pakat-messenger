@@ -56,7 +56,7 @@ fun ContactsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onOpenDrawer: ()
     val busTick by RefreshBus.tick.collectAsState()
     var query by remember { mutableStateOf("") }
     val canRead = ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.refresh() }
+    val requestPerms = rememberPermissionRequest { vm.refresh() }
 
     LaunchedEffect(busTick) { vm.refresh() }
 
@@ -88,7 +88,7 @@ fun ContactsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onOpenDrawer: ()
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = { permLauncher.launch(Manifest.permission.READ_CONTACTS) }) { Text("اعطای مجوز") }
+                    Button(onClick = { requestPerms(arrayOf(Manifest.permission.READ_CONTACTS)) }) { Text("اعطای مجوز") }
                 }
                 visible.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(

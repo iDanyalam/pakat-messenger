@@ -123,7 +123,7 @@ fun MessagesScreen(
     var showNewMessage by remember { mutableStateOf(false) }
 
     val canRead = ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
+    val requestPerms = rememberPermissionRequest { vm.refresh() }
     val isLoading by vm.loading.collectAsState()
     val allContacts by vm.contacts.collectAsState()
     val photos = remember(allContacts) { allContacts.mapNotNull { e -> e.photo?.let { e.key to it } }.toMap() }
@@ -260,7 +260,7 @@ fun MessagesScreen(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    !canRead -> PermissionPrompt { permLauncher.launch(APP_PERMISSIONS) }
+                    !canRead -> PermissionPrompt { requestPerms(APP_PERMISSIONS) }
                     isLoading && conversations.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         androidx.compose.material3.CircularProgressIndicator()
                     }
@@ -603,9 +603,14 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
     val title = contacts.firstOrNull { it.key == key }?.name ?: address
 
     // سیم‌کارت‌ها: پیش‌فرض = سیمی که آخرین پیام این گفتگو با آن رد و بدل شده، وگرنه سیم پیش‌فرض پیامک گوشی
-    val sims by produceState(initialValue = emptyList<SimCard>(), version) {
+    var simTick by remember { mutableIntStateOf(0) }
+    val sims by produceState(initialValue = emptyList<SimCard>(), version, simTick) {
         value = withContext(Dispatchers.IO) { SimCards.active(ctx) }
     }
+    // مجوز «تلفن» فقط برای شناختن سیم‌کارت‌ها لازم است و فقط وقتی گوشی دوسیمکارته است درخواست می‌شود
+    val dualCapable = remember { SimCards.modemCount(ctx) > 1 }
+    val hasPhonePerm = ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+    val requestPhone = rememberPermissionRequest { simTick++ }
     var chosenSub by remember(key) { mutableStateOf<Int?>(null) }
     val autoSub = remember(items, sims) {
         val ids = sims.map { it.subId }.toSet()
@@ -654,6 +659,21 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                 }
             }
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (sims.isEmpty() && dualCapable && !hasPhonePerm) {
+                    Surface(
+                        onClick = { requestPhone(arrayOf(Manifest.permission.READ_PHONE_STATE)) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.padding(end = 6.dp),
+                    ) {
+                        Text(
+                            "انتخاب سیم",
+                            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
                 if (sims.size > 1) {
                     Box {
                         val current = sims.firstOrNull { it.subId == activeSub }
