@@ -47,6 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.smsfirewall.data.RefreshBus
@@ -70,28 +73,33 @@ fun Screen(
     onMenu: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     fab: @Composable () -> Unit = {},
+    centerTitle: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت") }
-                    } else if (onMenu != null) {
-                        IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, contentDescription = "منوی کناری") }
-                    }
-                },
-                actions = actions,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
-                    actionIconContentColor = MaterialTheme.colorScheme.onBackground,
-                ),
+            val titleC: @Composable () -> Unit = {
+                Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            val navC: @Composable () -> Unit = {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت") }
+                } else if (onMenu != null) {
+                    IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, contentDescription = "منوی کناری") }
+                }
+            }
+            val colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                actionIconContentColor = MaterialTheme.colorScheme.onBackground,
             )
+            if (centerTitle) {
+                androidx.compose.material3.CenterAlignedTopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors)
+            } else {
+                TopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors)
+            }
         },
         floatingActionButton = fab,
         content = content,
@@ -198,3 +206,47 @@ fun Gap(h: Int = 8) = Spacer(Modifier.height(h.dp))
 
 @Composable
 fun HGap(w: Int = 8) = Spacer(Modifier.width(w.dp))
+
+/** کش عکس مخاطبین (عکس‌های کوچک؛ حداکثر ~۴ مگابایت). */
+private object ContactPhotoCache {
+    val cache = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) = value.width * value.height * 4
+    }
+}
+
+/** آواتار مخاطب: عکس پروفایل اگر دارد، وگرنه آیکن پیش‌فرض. */
+@Composable
+fun ContactAvatar(photoUri: String?, size: androidx.compose.ui.unit.Dp, fallback: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val bmp by androidx.compose.runtime.produceState(
+        initialValue = photoUri?.let { ContactPhotoCache.cache.get(it) },
+        photoUri,
+    ) {
+        if (photoUri != null && value == null) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    ctx.contentResolver.openInputStream(android.net.Uri.parse(photoUri))?.use { input ->
+                        android.graphics.BitmapFactory.decodeStream(input)?.let { b ->
+                            val img = b.asImageBitmap()
+                            ContactPhotoCache.cache.put(photoUri, img)
+                            img
+                        }
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }
+    }
+    val b = bmp
+    if (b != null) {
+        androidx.compose.foundation.Image(
+            bitmap = b,
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape),
+        )
+    } else {
+        fallback()
+    }
+}

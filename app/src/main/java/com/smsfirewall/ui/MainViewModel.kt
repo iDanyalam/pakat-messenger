@@ -160,6 +160,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         defaultSmsVersion.value = defaultSmsVersion.value + 1
     }
 
+    /** وضعیت اسکن کامل صندوق (null = در حال اجرا نیست). */
+    val scanProgress = MutableStateFlow<com.smsfirewall.sms.InboxScanner.Progress?>(null)
+    val scanResult = MutableStateFlow<com.smsfirewall.sms.InboxScanner.Result?>(null)
+    private var scanJob: kotlinx.coroutines.Job? = null
+
+    /** اسکن همه‌ی پیام‌های گوشی با فیلترهای فعلی. */
+    fun startScan() {
+        if (scanJob?.isActive == true) return
+        scanResult.value = null
+        scanJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            try {
+                val r = withContext(Dispatchers.IO) {
+                    com.smsfirewall.sms.InboxScanner.scan(app) { p -> scanProgress.value = p }
+                }
+                scanResult.value = r
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                scanResult.value = com.smsfirewall.sms.InboxScanner.Result(-1, 0, 0, 0, emptyMap())
+            } finally {
+                scanProgress.value = null
+                refresh()
+            }
+        }
+    }
+
+    fun cancelScan() { scanJob?.cancel() }
+    fun clearScanResult() { scanResult.value = null }
+
     /** بارگذاری ۵۰ فرستنده‌ی بعدی (قبل از رسیدن کاربر به انتهای فهرست صدا زده می‌شود). */
     fun loadMore() {
         if (!hasMore.value || loadingMore.value) return
