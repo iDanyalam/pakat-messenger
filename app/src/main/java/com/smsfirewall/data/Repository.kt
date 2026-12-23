@@ -44,7 +44,7 @@ object Graph {
         synchronized(this) {
             if (ready) return
             appContext = context.applicationContext
-            db = Room.databaseBuilder(appContext, AppDatabase::class.java, "smsfirewall.db").build()
+            db = Room.databaseBuilder(appContext, AppDatabase::class.java, "smsfirewall.db").addMigrations(MIGRATION_1_2).build()
             ready = true
         }
     }

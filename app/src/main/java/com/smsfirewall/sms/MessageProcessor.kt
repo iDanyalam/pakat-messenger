@@ -32,15 +32,18 @@ object MessageProcessor {
             null // خطای غیرمنتظره: پیامک هرگز نباید گم شود
         }
         if (d == null) {
-            insertIntoInbox(ctx, sender, body, now, sentAt, read = false, subId = subId)
+            deliver(ctx, sender, body, now, sentAt, read = false, subId = subId)
             Notifier.showSms(ctx, sender, body, silent = false)
+            repo.db.logs().insert(
+                LogEntry(timestamp = now, sender = sender, disposition = Disposition.ALLOW.name, category = null, rules = "", note = "خطای موتور فیلتر؛ پیام بدون فیلتر تحویل شد"),
+            )
             RefreshBus.ping()
             return
         }
 
         when (d.disposition) {
             Disposition.ALLOW -> {
-                insertIntoInbox(ctx, sender, body, now, sentAt, d.markRead, subId)
+                deliver(ctx, sender, body, now, sentAt, d.markRead, subId)
                 if (!d.suppressNotification && !d.markRead) Notifier.showSms(ctx, sender, body, silent = d.mute)
             }
             Disposition.SPAM -> store(d, sender, body, now, FOLDER_SPAM)
@@ -57,6 +60,21 @@ object MessageProcessor {
         )
         // به‌روزرسانی فوری فهرست پیام‌ها/قرنطینه در رابط کاربری.
         RefreshBus.ping()
+    }
+
+    /**
+     * ذخیره در صندوق ورودی؛ با یک تلاش دوباره. اگر باز هم نشد، پیام در قرنطینه نگه داشته می‌شود تا گم نشود.
+     */
+    private suspend fun deliver(ctx: Context, sender: String, body: String, now: Long, sentAt: Long, read: Boolean, subId: Int) {
+        if (insertIntoInbox(ctx, sender, body, now, sentAt, read, subId)) return
+        kotlinx.coroutines.delay(400)
+        if (insertIntoInbox(ctx, sender, body, now, sentAt, read, subId)) return
+        Graph.repo.db.blocked().insert(
+            BlockedMessage(
+                sender = sender, body = body, timestamp = now, folder = FOLDER_QUARANTINE,
+                category = null, ruleName = null, explanation = "ذخیره در صندوق پیام گوشی ممکن نشد؛ از «بازیابی» استفاده کنید.",
+            ),
+        )
     }
 
     private suspend fun store(d: Decision, sender: String, body: String, now: Long, folder: String) {

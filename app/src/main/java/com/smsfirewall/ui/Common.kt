@@ -146,11 +146,29 @@ fun DefaultSmsCard() {
     val busTick by RefreshBus.tick.collectAsState()
     var isDefault by remember { mutableStateOf(DefaultSms.isDefault(ctx)) }
     var tick by remember { mutableStateOf(0) }
+    var showRestricted by remember { mutableStateOf(false) }
     LaunchedEffect(busTick, tick) { isDefault = DefaultSms.isDefault(ctx) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefault = DefaultSms.isDefault(ctx)
         tick++
-        if (!isDefault && it.resultCode != Activity.RESULT_OK) toast(ctx, "نقش برنامه‌ی پیش‌فرض پیامک داده نشد")
+        if (!isDefault && it.resultCode != Activity.RESULT_OK) showRestricted = true
+    }
+    if (showRestricted) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRestricted = false },
+            title = { Text("اجازه‌ی تنظیمات محدودشده") },
+            text = {
+                Text(
+                    "اندروید برای برنامه‌هایی که از خارج از فروشگاه نصب شده‌اند، دسترسی پیامک را قفل می‌کند.\n\n" +
+                        "۱) «رفتن به تنظیمات» را بزن\n" +
+                        "۲) منوی سه‌نقطه‌ی بالای صفحه ← Allow restricted settings (اجازه به تنظیمات محدودشده)\n" +
+                        "۳) برگرد و دوباره «انتخاب به‌عنوان پیش‌فرض» را بزن.\n\n" +
+                        "اگر گزینه‌ی سه‌نقطه را نمی‌بینی، یک بار تلاش برای پیش‌فرض کردن لازم است تا ظاهر شود.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { showRestricted = false; openAppSettings(ctx) }) { Text("رفتن به تنظیمات") } },
+            dismissButton = { TextButton(onClick = { showRestricted = false }) { Text("بستن") } },
+        )
     }
     val requestPerms = rememberPermissionRequest { tick++ }
     SectionCard {
@@ -207,7 +225,7 @@ fun HGap(w: Int = 8) = Spacer(Modifier.width(w.dp))
 
 /** کش عکس مخاطبین (عکس‌های کوچک؛ حداکثر ~۴ مگابایت). */
 private object ContactPhotoCache {
-    val cache = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(4 * 1024 * 1024) {
+    val cache = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) = value.width * value.height * 4
     }
 }
@@ -246,5 +264,40 @@ fun ContactAvatar(photoUri: String?, size: androidx.compose.ui.unit.Dp, fallback
         )
     } else {
         fallback()
+    }
+}
+
+
+/** تصویر یک بخش MMS (کوچک‌شده برای حافظه). */
+@Composable
+fun MmsImage(uri: String) {
+    val ctx = LocalContext.current
+    val bmp by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(ContactPhotoCache.cache.get(uri), uri) {
+        if (value == null) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val u = android.net.Uri.parse(uri)
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    ctx.contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                    var sample = 1
+                    while (bounds.outWidth / sample > 900 || bounds.outHeight / sample > 900) sample *= 2
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                    ctx.contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+                        ?.asImageBitmap()?.also { ContactPhotoCache.cache.put(uri, it) }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }
+    }
+    val b = bmp
+    if (b != null) {
+        androidx.compose.foundation.Image(
+            bitmap = b, contentDescription = "تصویر",
+            contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+        )
+    } else {
+        Text("📷 تصویر", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.net.Uri
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
@@ -26,7 +27,14 @@ data class SmsItem(
     val subId: Int = -1,
     /** وضعیت تحویل (Telephony.Sms.STATUS): ‎-1‎ نامشخص، ۰ تحویل شد، ۳۲ در انتظار، ۶۴ ناموفق. */
     val status: Int = -1,
+    /** پیام چندرسانه‌ای (MMS) */
+    val isMms: Boolean = false,
+    /** آدرس تصاویر MMS (content://mms/part/ID) */
+    val images: List<String> = emptyList(),
 ) {
+    /** کلید یکتا برای فهرست‌ها (شناسه‌ی SMS و MMS ممکن است تکراری باشد). */
+    val uid: String get() = (if (isMms) "m" else "s") + id
+
     val isOutgoing: Boolean get() = type != Telephony.Sms.MESSAGE_TYPE_INBOX
 
     /** وضعیت نمایشی پیام ارسالی برای تیک‌ها. */
@@ -198,7 +206,7 @@ object SmsStore {
     /** نتیجه‌ی یک صفحه از فهرست گفتگوها. */
     data class ConversationPage(val items: List<Conversation>, val hasMore: Boolean)
 
-    private class Acc(val first: SmsItem) {
+    private class Acc(var first: SmsItem) {
         var count = 0
         val recent = ArrayList<String>(3)
         val threads = HashSet<Long>()
@@ -229,9 +237,24 @@ object SmsStore {
             if (chunk.size < SCAN_CHUNK) break
             offset += chunk.size
         }
+        // ادغام MMSها (تعدادشان معمولاً کم است)
+        val oldest = if (hasMore) acc.values.minOfOrNull { it.first.date } ?: 0L else 0L
+        for (m in MmsStore.recent(ctx)) {
+            if (m.address.isBlank()) continue
+            val key = keyOf(m.address)
+            val a = acc[key]
+            if (a == null) {
+                if (m.date < oldest) continue
+                acc[key] = Acc(m).also { it.count = 1; it.recent += m.body; it.threads += m.threadId }
+            } else {
+                a.count++
+                a.threads += m.threadId
+                if (m.date > a.first.date) a.first = m
+            }
+        }
         val unread = unreadByKey(ctx)
-        threadIndex = threadIndex + acc.mapValues { it.value.threads }
-        val items = acc.map { (key, a) ->
+        threadIndex = threadIndex + acc.mapValues { (k, v) -> v.threads + threadIndex[k].orEmpty() }
+        val items = acc.entries.sortedByDescending { it.value.first.date }.map { (key, a) ->
             Conversation(
                 key = key,
                 address = a.first.address,
@@ -265,8 +288,9 @@ object SmsStore {
         if (q.isEmpty()) return emptyList()
         val contacts = ContactBook.load(ctx)
         val variants = linkedSetOf(q, TextNorm.normalize(q))
-        val sel = variants.joinToString(" OR ") { "${Telephony.Sms.BODY} LIKE ? OR ${Telephony.Sms.ADDRESS} LIKE ?" }
-        val args = variants.flatMap { listOf("%$it%", "%$it%") }.toTypedArray()
+        val sel = variants.joinToString(" OR ") { "${Telephony.Sms.BODY} LIKE ? ESCAPE '\\' OR ${Telephony.Sms.ADDRESS} LIKE ? ESCAPE '\\'" }
+        fun esc(t: String) = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        val args = variants.flatMap { listOf("%${esc(it)}%", "%${esc(it)}%") }.toTypedArray()
         val rows = queryRange(ctx, sel, args, 0, limit)
         // تطبیق با نام مخاطب
         val nq = TextNorm.normalize(q)
@@ -296,6 +320,7 @@ object SmsStore {
             )?.use { c -> while (c.moveToNext()) if (keyOf(c.getString(0) ?: "") == key) found += c.getLong(1) }
         } catch (e: Exception) {
         }
+        MmsStore.recent(ctx, 300).forEach { if (it.address.isNotBlank() && keyOf(it.address) == key) found += it.threadId }
         if (found.isNotEmpty()) threadIndex = threadIndex + (key to found)
         return found
     }
@@ -308,8 +333,39 @@ object SmsStore {
     fun threadPage(ctx: Context, key: String, offset: Int, limit: Int = PAGE_SIZE): ThreadPage {
         val ids = threadIdsFor(ctx, key)
         if (ids.isEmpty()) return ThreadPage(emptyList(), false)
-        val items = queryRange(ctx, threadSelection(ids), null, offset, limit + 1)
-        return ThreadPage(items.take(limit), items.size > limit)
+        // SMSها با offset؛ MMSهای همان بازه‌ی زمانی هم اضافه می‌شوند
+        val from = if (offset > 0) offset - 1 else 0
+        val raw = queryRange(ctx, threadSelection(ids), null, from, limit + 1 + (if (offset > 0) 1 else 0))
+        val upper = if (offset > 0) raw.firstOrNull()?.date ?: Long.MAX_VALUE else Long.MAX_VALUE
+        val sms = if (offset > 0) raw.drop(1) else raw
+        val hasMore = sms.size > limit
+        val page = sms.take(limit)
+        val lower = if (hasMore) page.lastOrNull()?.date ?: 0L else 0L
+        val mms = MmsStore.inThreads(ctx, ids, lower, if (offset > 0 && raw.isEmpty()) 0L else upper)
+        return ThreadPage((page + mms).sortedByDescending { it.date }, hasMore)
+    }
+
+    /** حذف یک پیام (SMS یا MMS). نیازمند پیش‌فرض بودن برنامه. */
+    fun deleteMessage(ctx: Context, item: SmsItem): Boolean = try {
+        val uri = if (item.isMms) Uri.parse("content://mms/${item.id}") else Uri.parse("content://sms/${item.id}")
+        ctx.contentResolver.delete(uri, null, null) > 0
+    } catch (e: Exception) {
+        false
+    }
+
+    /** حذف کامل یک گفتگو (همه‌ی threadهای این فرستنده). */
+    fun deleteConversation(ctx: Context, key: String): Int {
+        val ids = threadIdsFor(ctx, key)
+        if (ids.isEmpty()) return 0
+        var n = 0
+        ids.forEach { t ->
+            try { n += ctx.contentResolver.delete(Uri.parse("content://mms-sms/conversations/$t"), null, null) } catch (e: Exception) {
+                try { n += ctx.contentResolver.delete(Telephony.Sms.CONTENT_URI, "${Telephony.Sms.THREAD_ID} = $t", null) } catch (e2: Exception) {}
+            }
+        }
+        threadIndex = threadIndex - key
+        Notifier.cancel(ctx, key)
+        return n
     }
 
     /** پیام‌های خوانده‌نشده‌ی یک فرستنده (برای اعلان)، جدیدترین اول. */
@@ -332,10 +388,11 @@ object SmsStore {
         val ids = threadIdsFor(ctx, key)
         return try {
             if (ids.isNotEmpty()) {
-                ctx.contentResolver.update(
+                val a = ctx.contentResolver.update(
                     Telephony.Sms.CONTENT_URI, readValues,
                     "${threadSelection(ids)} AND ${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}", null,
-                ) > 0
+                )
+                (a + MmsStore.markRead(ctx, ids)) > 0
             } else false
         } catch (e: Exception) {
             false

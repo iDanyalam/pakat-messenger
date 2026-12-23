@@ -43,6 +43,8 @@ data class BlockedMessage(
     val category: String?,
     val ruleName: String?,
     val explanation: String,
+    /** زمان انتقال به این پوشه (برای پاک‌سازی خودکار ۳۰ روزه؛ مستقل از تاریخ اصلی پیام). */
+    @ColumnInfo(defaultValue = "0") val blockedAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(tableName = "logs")
@@ -124,7 +126,7 @@ interface BlockedDao {
     @Query("DELETE FROM blocked WHERE folder = :folder")
     suspend fun clearFolder(folder: String)
 
-    @Query("DELETE FROM blocked WHERE folder = 'TRASH' AND timestamp < :before")
+    @Query("DELETE FROM blocked WHERE folder IN ('TRASH', 'SPAM') AND blockedAt < :before")
     suspend fun purgeTrashBefore(before: Long)
 
     @Query("DELETE FROM blocked")
@@ -151,7 +153,7 @@ interface LogDao {
 
 @Database(
     entities = [RuleEntity::class, ListEntry::class, BlockedMessage::class, LogEntry::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -159,4 +161,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun lists(): ListDao
     abstract fun blocked(): BlockedDao
     abstract fun logs(): LogDao
+}
+
+/** نسخه‌ی ۲: ستون blockedAt برای پاک‌سازی خودکار سطل و هرزنامه. */
+val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE blocked ADD COLUMN blockedAt INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE blocked SET blockedAt = timestamp")
+    }
 }
