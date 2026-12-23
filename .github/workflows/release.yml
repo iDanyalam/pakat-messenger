@@ -95,7 +95,7 @@ jobs:
         run: |
           set -euo pipefail
           SRC="app/build/outputs/apk/release/app-release.apk"
-          APK="app/build/outputs/apk/release/Payam-${VERSION_NAME}.apk"
+          APK="app/build/outputs/apk/release/Pakat-Messenger-${VERSION_NAME}.apk"
           test -s "$SRC"
           mv "$SRC" "$APK"
           echo "APK=$APK" >> "$GITHUB_ENV"
@@ -105,8 +105,8 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Payam-Release-APK
-          path: app/build/outputs/apk/release/Payam-*.apk
+          name: Pakat-Messenger-Release-APK
+          path: app/build/outputs/apk/release/Pakat-Messenger-*.apk
           retention-days: 30
 
       - name: Publish GitHub Release
@@ -118,7 +118,7 @@ jobs:
           awk -v v="## ${VERSION_NAME}" 'index($0, v)==1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
           printf '\n---\nراهنمای نصب: https://github.com/%s/blob/main/docs/INSTALL.md\n' "$GITHUB_REPOSITORY" >> notes.md
           gh release create "${GITHUB_REF_NAME}" "$APK" "$APK.sha256" \
-            --title "پیام ${VERSION_NAME}" --notes-file notes.md
+            --title "Pakat Messenger ${VERSION_NAME}" --notes-file notes.md
 
       - name: Clean up key
         if: always()

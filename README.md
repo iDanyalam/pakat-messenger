@@ -1,15 +1,15 @@
 <div dir="rtl">
 
-# پیام — پیام‌رسان امن پیامک برای اندروید
+# پاکت — پیام‌رسان امن پیامک برای اندروید
 
-**پیام** (Payam) یک برنامه‌ی کامل پیامک و MMS برای اندروید است که پیام‌های تبلیغاتی، هرزنامه و مزاحم را **روی خود گوشی** و **بدون اینترنت** فیلتر می‌کند و پیام‌های بانکی، کد ورود و مخاطبین را جدا نگه می‌دارد.
+**پاکت** (Pakat Messenger) یک برنامه‌ی کامل پیامک و MMS برای اندروید است که پیام‌های تبلیغاتی، هرزنامه و مزاحم را **روی خود گوشی** و **بدون اینترنت** فیلتر می‌کند و پیام‌های بانکی، کد ورود و مخاطبین را جدا نگه می‌دارد.
 
 [![آخرین نسخه](https://img.shields.io/github/v/release/iDanyalam/pakat-messenger?label=%D8%A2%D8%AE%D8%B1%DB%8C%D9%86%20%D9%86%D8%B3%D8%AE%D9%87)](../../releases/latest)
 ![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84)
 ![بدون اینترنت](https://img.shields.io/badge/%D8%A7%DB%8C%D9%86%D8%AA%D8%B1%D9%86%D8%AA-%D9%86%D8%AF%D8%A7%D8%B1%D8%AF-blue)
 
 ## دانلود
-آخرین نسخه را از صفحه‌ی [Releases](../../releases/latest) دانلود کنید (فایل `Payam-x.y.z.apk`).
+آخرین نسخه را از صفحه‌ی [Releases](../../releases/latest) دانلود کنید (فایل `Pakat-Messenger-x.y.z.apk`).
 پیش از نصب حتماً [راهنمای نصب](docs/INSTALL.md) را بخوانید؛ اندروید برای برنامه‌های پیامکی که خارج از فروشگاه نصب می‌شوند چند مرحله‌ی امنیتی دارد.
 
 ## امکانات
@@ -26,7 +26,7 @@
 - **پشتیبان‌گیری** از قوانین و فهرست‌ها در فایل JSON.
 
 ## حریم خصوصی
-پیام **هیچ مجوز اینترنتی ندارد**؛ هیچ پیامی از گوشی خارج نمی‌شود، تبلیغات و ردیاب ندارد و حساب کاربری نمی‌خواهد. جزئیات در [PRIVACY.md](PRIVACY.md).
+پاکت **هیچ مجوز اینترنتی ندارد**؛ هیچ پیامی از گوشی خارج نمی‌شود، تبلیغات و ردیاب ندارد و حساب کاربری نمی‌خواهد. جزئیات در [PRIVACY.md](PRIVACY.md).
 
 ## تصاویر
 <!-- تصاویر برنامه در docs/screenshots قرار می‌گیرند -->
@@ -61,9 +61,9 @@ _به‌زودی_
 
 ---
 
-# Payam — private SMS & MMS messenger for Android
+# Pakat Messenger — private SMS & MMS messenger for Android
 
-Payam is a full SMS/MMS app that filters spam and promotional texts **on the device, with no internet permission**, and keeps bank messages, one-time codes and contacts apart.
+Pakat Messenger is a full SMS/MMS app that filters spam and promotional texts **on the device, with no internet permission**, and keeps bank messages, one-time codes and contacts apart.
 
 - Offline rule engine (IF … THEN …, AND/OR/NOT, exceptions, priorities) with quarantine, spam and trash folders
 - Scan and classify the whole existing inbox
@@ -72,4 +72,4 @@ Payam is a full SMS/MMS app that filters spam and promotional texts **on the dev
 - No internet, no ads, no trackers, no account
 
 **Download:** see [Releases](../../releases/latest). Read the [install guide](docs/INSTALL.md) first (English section at the end).
-**Requires:** Android 12+ and setting Payam as the default SMS app.
+**Requires:** Android 12+ and setting Pakat Messenger as the default SMS app.

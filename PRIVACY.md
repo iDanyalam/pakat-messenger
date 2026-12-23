@@ -1,6 +1,6 @@
 <div dir="rtl">
 
-# حریم خصوصی پیام
+# حریم خصوصی پاکت
 
 - برنامه **مجوز اینترنت ندارد** و هیچ داده‌ای (پیام، شماره، مخاطب یا گزارش) به هیچ سروری ارسال نمی‌کند.
 - همه‌ی فیلترها، دسته‌بندی‌ها و گزارش‌ها فقط روی خود گوشی و در حافظه‌ی داخلی برنامه نگه داشته می‌شوند.
@@ -22,4 +22,4 @@
 
 ---
 
-**English:** Payam has no INTERNET permission. Messages, contacts, rules and logs never leave the device. No ads, analytics, trackers or accounts. The "copy code" action only copies to the clipboard when tapped. MMS is downloaded by the phone's own MMS service.
+**English:** Pakat Messenger has no INTERNET permission. Messages, contacts, rules and logs never leave the device. No ads, analytics, trackers or accounts. The "copy code" action only copies to the clipboard when tapped. MMS is downloaded by the phone's own MMS service.
