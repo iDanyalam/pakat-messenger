@@ -8,7 +8,7 @@ object Otp {
 
     fun extract(body: String): String? {
         val t = TextNorm.normalize(body)
-        val strict = ConversationGroups.OTP_WORDS.any { t.contains(TextNorm.normalize(it)) }
+        val strict = ChatGroups.OTP_WORDS.any { t.contains(TextNorm.normalize(it)) }
         val positions = KEYWORDS.flatMap { k -> Regex(Regex.escape(k)).findAll(t).map { it.range.first }.toList() }.sorted()
         if (!strict && positions.isEmpty()) return null
         val nums = NUM.findAll(t).toList()
