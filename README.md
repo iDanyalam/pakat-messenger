@@ -29,8 +29,19 @@
 پاکت **هیچ مجوز اینترنتی ندارد**؛ هیچ پیامی از گوشی خارج نمی‌شود، تبلیغات و ردیاب ندارد و حساب کاربری نمی‌خواهد. جزئیات در [PRIVACY.md](PRIVACY.md).
 
 ## تصاویر
-<!-- تصاویر برنامه در docs/screenshots قرار می‌گیرند -->
-_به‌زودی_
+<p align="center">
+  <img src="docs/screenshots/filters.webp" width="240" alt="فیلترها">
+  <img src="docs/screenshots/conversations.webp" width="240" alt="گفتگوها">
+  <img src="docs/screenshots/chat.webp" width="240" alt="گفتگو">
+</p>
+<p align="center">
+  <img src="docs/screenshots/quarantine.webp" width="240" alt="قرنطینه و هرزنامه">
+  <img src="docs/screenshots/settings.webp" width="240" alt="تنظیمات ظاهر">
+</p>
+
+| فیلترها | گفتگوها | گفتگو | قرنطینه | تنظیمات |
+|:-:|:-:|:-:|:-:|:-:|
+| موتور قوانین و اسکن کل صندوق | گروه‌بندی مخاطبین، بانک، کد ورود و تبلیغات | حباب‌ها، تاریخ شمسی، انتخاب سیم | قرنطینه، هرزنامه و سطل | حالت تیره/روشن، فونت و پشتیبان‌گیری |
 
 ## مستندات
 | راهنما | توضیح |
@@ -70,6 +81,8 @@ Pakat Messenger is a full SMS/MMS app that filters spam and promotional texts **
 - One-tap "copy code" for OTP notifications (auto-dismissed after a minute)
 - Telegram-style delivery ticks, MMS receive/display, dual-SIM with your SIM names, contact photos
 - No internet, no ads, no trackers, no account
+
+![Pakat filters](docs/screenshots/filters.webp)
 
 **Download:** see [Releases](../../releases/latest). Read the [install guide](docs/INSTALL.md) first (English section at the end).
 **Requires:** Android 12+ and setting Pakat Messenger as the default SMS app.
