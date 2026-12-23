@@ -127,6 +127,8 @@ fun RuleEditorScreen(vm: MainViewModel, id: String, onDone: () -> Unit) {
                     }
                 }
 
+                RuleSummary(state)
+
                 SectionTitle("اگر", "If — شرط‌های اجرای فیلتر")
                 RoutineGroupEditor(state, state.whenGroup, 0, null)
 
@@ -177,25 +179,14 @@ fun RuleEditorScreen(vm: MainViewModel, id: String, onDone: () -> Unit) {
     }
 
     if (pickAction) {
-        AlertDialog(
-            onDismissRequest = { pickAction = false },
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { pickAction = false }) { Text("انصراف") } },
-            title = { Text("اقدام را انتخاب کنید") },
-            text = {
-                LazyColumn(Modifier.height(380.dp)) {
-                    items(Graph.engine.actions.all()) { m ->
-                        TextButton(
-                            onClick = { state.actions.add(state.newAction(m.type)); pickAction = false },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(m.title, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-            },
-        )
+        val all = Graph.engine.actions.all()
+        val items = ACTION_GROUPS.flatMap { (g, types) ->
+            types.mapNotNull { t -> all.firstOrNull { it.type == t } }.map { m -> PickerItem(m.type, m.title, ACTION_HELP[m.type].orEmpty(), g, iconForAction(m.type), actionTint(m.type)) }
+        } + all.filter { m -> ACTION_GROUPS.none { m.type in it.second } }
+            .map { m -> PickerItem(m.type, m.title, ACTION_HELP[m.type].orEmpty(), "سایر", iconForAction(m.type)) }
+        RulePickerSheet("چه اتفاقی برای پیام بیفتد؟", items, onDismiss = { pickAction = false }) { type ->
+            state.actions.add(state.newAction(type)); pickAction = false
+        }
     }
 
     if (showTest) {
@@ -311,32 +302,12 @@ private fun RoutineGroupEditor(state: RuleEditorState, g: EGroup, depth: Int, on
 @Composable
 private fun ModulePickerDialog(onDismiss: () -> Unit, onPick: (ConditionModule) -> Unit) {
     val modules = Graph.engine.modules
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
-        title = { Text("نوع شرط را انتخاب کنید") },
-        text = {
-            LazyColumn(Modifier.height(420.dp)) {
-                modules.categories().forEach { cat ->
-                    item {
-                        Text(
-                            cat,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                    items(modules.all().filter { it.category == cat }) { m ->
-                        TextButton(onClick = { onPick(m) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(m.title, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-            }
-        },
-    )
+    val items = modules.categories().flatMap { cat ->
+        modules.all().filter { it.category == cat }.map { m -> PickerItem(m.type, m.title, CONDITION_HELP[m.type].orEmpty(), cat, iconForCategory(cat)) }
+    }
+    RulePickerSheet("چه زمانی فیلتر اجرا شود؟", items, onDismiss = onDismiss) { type ->
+        modules.get(type)?.let(onPick)
+    }
 }
 
 private fun iconForCategory(category: String?): ImageVector = when {
@@ -349,7 +320,7 @@ private fun iconForCategory(category: String?): ImageVector = when {
     else -> Icons.Default.Info
 }
 
-private fun iconForAction(type: String): ImageVector = when (type) {
+internal fun iconForAction(type: String): ImageVector = when (type) {
     "allow" -> Icons.Default.Check
     "spam", "quarantine" -> Icons.Default.Warning
     "delete" -> Icons.Default.Delete
@@ -386,6 +357,7 @@ private fun RoutineConditionCard(state: RuleEditorState, c: ECond, depth: Int, o
                     Spacer(Modifier.width(6.dp))
                     Switch(checked = c.enabled, onCheckedChange = { c.enabled = it })
                 }
+                HelpLine(CONDITION_HELP[c.type]?.let { if (c.negate) "برعکس: فیلتر وقتی اجرا می‌شود که این شرط برقرار نباشد. ($it)" else it })
                 module?.params?.forEach { spec -> ParamField(spec, c.params) }
             }
         }
@@ -407,6 +379,7 @@ private fun RoutineActionCard(a: EAction, onRemove: () -> Unit) {
         if (expanded && module != null) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HelpLine(ACTION_HELP[a.type])
                 module.params.forEach { spec -> ParamField(spec, a.params) }
             }
         }
@@ -431,5 +404,39 @@ private fun ParamField(spec: ParamSpec, params: MutableMap<String, Any?>) {
             onSelect = { params[spec.key] = it }, modifier = Modifier.fillMaxWidth(),
         )
         ParamKind.BOOL -> SwitchRow(spec.label, params[spec.key] as? Boolean ?: false) { params[spec.key] = it }
+    }
+}
+
+
+/** خلاصه‌ی خوانا و زنده‌ی فیلتر: «اگر … آنگاه …». */
+@Composable
+private fun RuleSummary(state: RuleEditorState) {
+    val modules = Graph.engine.modules
+    val actions = Graph.engine.actions
+    fun describe(g: EGroup): String {
+        val parts = g.children.filter { it.enabled }.map { n ->
+            when (n) {
+                is ECond -> (if (n.negate) "نه " else "") + "«" + (modules.get(n.type)?.title ?: n.type) + "»"
+                is EGroup -> "(" + describe(n) + ")"
+            }
+        }
+        val joiner = when (g.op) { LogicOp.AND -> " و "; LogicOp.OR -> " یا "; LogicOp.NOT -> " و " }
+        val body = parts.joinToString(joiner)
+        return if (g.op == LogicOp.NOT && body.isNotEmpty()) "هیچ‌کدام از $body" else body
+    }
+    val cond = describe(state.whenGroup).ifBlank { "هنوز شرطی انتخاب نشده" }
+    val unless = if (state.hasUnless) describe(state.unlessGroup).takeIf { it.isNotBlank() } else null
+    val acts = state.actions.joinToString("، ") { actions.get(it.type)?.title ?: it.type }.ifBlank { "هنوز اقدامی انتخاب نشده" }
+    Surface(
+        Modifier.fillMaxWidth().padding(top = 10.dp),
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("این فیلتر چه می‌کند؟", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+            Text("اگر $cond", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
+            if (unless != null) Text("مگر اینکه $unless", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
+            Text("آنگاه $acts", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
