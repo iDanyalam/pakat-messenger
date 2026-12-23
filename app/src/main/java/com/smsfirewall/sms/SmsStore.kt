@@ -24,9 +24,22 @@ data class SmsItem(
     val threadId: Long = -1L,
     /** شناسه‌ی سیم‌کارتی که پیام با آن دریافت/ارسال شده (‎-1‎ = نامشخص). */
     val subId: Int = -1,
+    /** وضعیت تحویل (Telephony.Sms.STATUS): ‎-1‎ نامشخص، ۰ تحویل شد، ۳۲ در انتظار، ۶۴ ناموفق. */
+    val status: Int = -1,
 ) {
     val isOutgoing: Boolean get() = type != Telephony.Sms.MESSAGE_TYPE_INBOX
+
+    /** وضعیت نمایشی پیام ارسالی برای تیک‌ها. */
+    val sendState: SendState
+        get() = when {
+            type == Telephony.Sms.MESSAGE_TYPE_FAILED || status >= Telephony.Sms.STATUS_FAILED -> SendState.FAILED
+            type == Telephony.Sms.MESSAGE_TYPE_OUTBOX || type == Telephony.Sms.MESSAGE_TYPE_QUEUED -> SendState.SENDING
+            status == Telephony.Sms.STATUS_COMPLETE -> SendState.DELIVERED
+            else -> SendState.SENT
+        }
 }
+
+enum class SendState { SENDING, SENT, DELIVERED, FAILED }
 
 data class Conversation(
     val key: String,
@@ -125,6 +138,7 @@ object SmsStore {
     private val PROJECTION = arrayOf(
         Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE,
         Telephony.Sms.TYPE, Telephony.Sms.READ, Telephony.Sms.THREAD_ID, Telephony.Sms.SUBSCRIPTION_ID,
+        Telephony.Sms.STATUS,
     )
 
     /** نگاشت کلید گفتگو ← شناسه‌های thread سیستم (برای بازکردن سریع گفتگو بدون خواندن کل صندوق). */
@@ -143,6 +157,7 @@ object SmsStore {
         c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), c.getInt(4), c.getInt(5) == 1,
         threadId = c.getLong(6),
         subId = if (c.isNull(7)) -1 else c.getInt(7),
+        status = if (c.isNull(8)) -1 else c.getInt(8),
     )
 
     /**
@@ -347,18 +362,34 @@ object SmsStore {
         return try {
             val base = ctx.getSystemService(SmsManager::class.java)
             val sm = if (subId >= 0) base.createForSubscriptionId(subId) else base
-            val parts = sm.divideMessage(text)
-            if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, null, null)
-            else sm.sendTextMessage(to, null, text, null, null)
+            // ۱) ثبت در صف ارسال با وضعیت «در انتظار» (ساعت)
             val v = ContentValues().apply {
                 put(Telephony.Sms.ADDRESS, to)
                 put(Telephony.Sms.BODY, text)
                 put(Telephony.Sms.DATE, System.currentTimeMillis())
                 put(Telephony.Sms.READ, 1)
                 put(Telephony.Sms.SEEN, 1)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+                put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_PENDING)
                 if (subId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, subId)
             }
-            try { ctx.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, v) } catch (e: Exception) { }
+            val uri = try { ctx.contentResolver.insert(Telephony.Sms.Outbox.CONTENT_URI, v) } catch (e: Exception) { null }
+            // ۲) ارسال با گزارش «ارسال شد» (یک تیک) و «تحویل شد» (دو تیک)
+            val parts = sm.divideMessage(text)
+            val sent = ArrayList<android.app.PendingIntent?>()
+            val delivered = ArrayList<android.app.PendingIntent?>()
+            parts.indices.forEach { i ->
+                val last = i == parts.lastIndex
+                sent += if (uri != null) SmsStatusReceiver.intent(ctx, SmsStatusReceiver.ACTION_SENT, uri, i, parts.size) else null
+                delivered += if (uri != null && last) SmsStatusReceiver.intent(ctx, SmsStatusReceiver.ACTION_DELIVERED, uri, i, parts.size) else null
+            }
+            if (parts.size > 1) sm.sendMultipartTextMessage(to, null, parts, sent, delivered)
+            else sm.sendTextMessage(to, null, text, sent.firstOrNull(), delivered.firstOrNull())
+            if (uri == null) {
+                // اگر درج در صف ممکن نبود، مثل قبل در «ارسال‌شده‌ها» ثبت شود
+                v.remove(Telephony.Sms.TYPE); v.remove(Telephony.Sms.STATUS)
+                try { ctx.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, v) } catch (e: Exception) { }
+            }
             true
         } catch (e: Exception) {
             false

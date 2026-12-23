@@ -67,6 +67,10 @@
             android:name=".sms.NotificationActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".sms.SmsStatusReceiver"
+            android:exported="false" />
+
         <service
             android:name=".sms.RespondViaMessageService"
             android:exported="true"

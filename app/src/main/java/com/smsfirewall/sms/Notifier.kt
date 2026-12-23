@@ -32,6 +32,9 @@ object Notifier {
     private const val GROUP = "com.pakat.messenger.SMS"
     private const val SUMMARY_ID = 1
     private const val ACTION_MARK_READ = "com.smsfirewall.action.MARK_READ"
+    private const val ACTION_COPY_CODE = "com.smsfirewall.action.COPY_CODE"
+    private const val EXTRA_CODE = "com.smsfirewall.extra.CODE"
+    private const val EXTRA_NOTIF_ID = "com.smsfirewall.extra.NOTIF_ID"
 
     /** کلید گفتگویی که با لمس اعلان باید مستقیم باز شود (در Intent قرار می‌گیرد). */
     const val EXTRA_THREAD_KEY = "com.smsfirewall.extra.THREAD_KEY"
@@ -79,7 +82,7 @@ object Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val count = maxOf(unread.size, 1)
-        val n = NotificationCompat.Builder(ctx, if (silent) CH_SILENT else CH_NORMAL)
+        val builder = NotificationCompat.Builder(ctx, if (silent) CH_SILENT else CH_NORMAL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(name)
             .setContentText(body)
@@ -93,7 +96,17 @@ object Notifier {
             .addAction(0, "خواندم", markRead)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setGroup(GROUP)
-            .build()
+        // کد تایید/رمز یکبارمصرف ← دکمه‌ی «کپی کد»
+        com.smsfirewall.engine.Otp.extract(body)?.let { code ->
+            val copy = PendingIntent.getBroadcast(
+                ctx, id xor 0x5A5A5A,
+                Intent(ctx, NotificationActionReceiver::class.java).setAction(ACTION_COPY_CODE)
+                    .putExtra(EXTRA_CODE, code).putExtra(EXTRA_NOTIF_ID, id).putExtra(EXTRA_THREAD_KEY, key),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(0, "کپی کد $code", copy)
+        }
+        val n = builder.build()
         val nm = NotificationManagerCompat.from(ctx)
         nm.notify(id, n)
         postSummary(ctx)
@@ -156,16 +169,56 @@ object Notifier {
     }
 
     internal fun handleAction(ctx: Context, intent: Intent) {
-        if (intent.action != ACTION_MARK_READ) return
-        val key = intent.getStringExtra(EXTRA_THREAD_KEY) ?: return
-        SmsStore.markRead(ctx, key)
-        RefreshBus.ping()
+        when (intent.action) {
+            ACTION_MARK_READ -> {
+                val key = intent.getStringExtra(EXTRA_THREAD_KEY) ?: return
+                SmsStore.markRead(ctx, key)
+                RefreshBus.ping()
+            }
+        }
     }
+
+    /** کپی کد در کلیپ‌بورد و حذف خودکار همان اعلان یک دقیقه بعد. */
+    @SuppressLint("MissingPermission")
+    internal fun handleCopy(ctx: Context, intent: Intent) {
+        val code = intent.getStringExtra(EXTRA_CODE) ?: return
+        val id = intent.getIntExtra(EXTRA_NOTIF_ID, 0)
+        try {
+            val clip = android.content.ClipData.newPlainText("code", code)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            ctx.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(clip)
+        } catch (e: Exception) {
+        }
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            android.widget.Toast.makeText(ctx, "کد $code کپی شد", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        // همان اعلان دوباره (بی‌صدا) با زمان‌سنج ۶۰ ثانیه منتشر می‌شود تا خودکار پاک شود
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val sbn = nm.activeNotifications.firstOrNull { it.id == id } ?: return
+            val b = android.app.Notification.Builder.recoverBuilder(ctx, sbn.notification)
+                .setTimeoutAfter(60_000L)
+                .setOnlyAlertOnce(true)
+            nm.notify(id, b.build())
+        } catch (e: Exception) {
+        }
+    }
+
+    internal fun isCopy(intent: Intent) = intent.action == ACTION_COPY_CODE
 }
 
 /** دکمه‌ی «خواندم» روی اعلان. */
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // کپی روی رشته‌ی اصلی (برای Toast و کلیپ‌بورد)
+        if (Notifier.isCopy(intent)) {
+            Notifier.handleCopy(context.applicationContext, intent)
+            return
+        }
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {

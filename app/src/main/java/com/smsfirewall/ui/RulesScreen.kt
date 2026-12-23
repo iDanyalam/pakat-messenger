@@ -27,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 
 /** صفحه‌ی فیلترها (قوانین)؛ از آیکن قیف در صفحه‌ی اصلی یا منوی کناری باز می‌شود. */
@@ -66,6 +69,14 @@ fun RulesScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (String) -> Unit,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val main = r.actions.firstOrNull { it.type in setOf("allow", "quarantine", "spam", "delete") }?.type
+                            ?: r.actions.firstOrNull()?.type ?: "allow"
+                        val tint = actionTint(main)
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.size(42.dp).background(tint.copy(alpha = if (r.enabled) 0.16f else 0.06f), androidx.compose.foundation.shape.CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { androidx.compose.material3.Icon(iconForAction(main), null, tint = if (r.enabled) tint else tint.copy(alpha = 0.4f)) }
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 r.name.ifBlank { "بدون نام" },
@@ -83,6 +94,10 @@ fun RulesScreen(vm: MainViewModel, onBack: () -> Unit, onEdit: (String) -> Unit,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                            val actionText = r.actions.mapNotNull { a -> com.smsfirewall.data.Graph.engine.actions.get(a.type)?.title }.joinToString("، ")
+                            if (actionText.isNotBlank()) {
+                                Text("← $actionText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(tag, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)

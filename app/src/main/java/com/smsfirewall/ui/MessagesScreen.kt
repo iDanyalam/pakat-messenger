@@ -74,6 +74,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.smsfirewall.sms.SendState
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.widthIn
 import com.smsfirewall.data.CHAT_GROUP_PREFIX
 import com.smsfirewall.data.LIST_PROMO
 import com.smsfirewall.data.RefreshBus
@@ -181,6 +184,12 @@ fun MessagesScreen(
     Screen(
         title = "پیام",
         onMenu = onOpenDrawer,
+        actions = {
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+                Icon(Icons.Default.Search, contentDescription = "جستجو")
+            }
+            IconButton(onClick = onOpenFilters) { Icon(FilterListIcon, contentDescription = "فیلترها") }
+        },
         fab = {
             FloatingActionButton(
                 onClick = { showNewMessage = true },
@@ -235,10 +244,6 @@ fun MessagesScreen(
                     IconButton(onClick = { showAddGroup = true }) {
                         Icon(Icons.Default.Add, contentDescription = "گروه جدید", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                IconButton(onClick = onOpenFilters) { Icon(FilterListIcon, contentDescription = "فیلترها") }
-                IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                    Icon(Icons.Default.Search, contentDescription = "جستجو")
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "بیشتر") }
@@ -587,20 +592,20 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(items, key = { it.id }) { m ->
-                        Box(Modifier.fillMaxWidth(), contentAlignment = if (m.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart) {
-                            Card(
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (m.isOutgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                ),
-                            ) {
-                                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(m.body, color = MaterialTheme.colorScheme.onSurface)
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(Jalali.format(m.date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    items(items.size, key = { items[it].id }) { i ->
+                        val m = items[i]
+                        Column(Modifier.fillMaxWidth()) {
+                            // سرتیتر روز (مثل تلگرام) بالای اولین پیام هر روز
+                            val older = items.getOrNull(i + 1)
+                            val day = Jalali.format(m.date, withTime = false)
+                            if (older == null || Jalali.format(older.date, withTime = false) != day) {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)) {
+                                        Text(day, Modifier.padding(horizontal = 10.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
+                            MessageBubble(m)
                         }
                     }
                 }
@@ -643,5 +648,55 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                 }) { Icon(Icons.Default.Send, contentDescription = "ارسال", tint = MaterialTheme.colorScheme.primary) }
             }
         }
+    }
+}
+
+
+/** حباب پیام به سبک تلگرام: ساعت ریز گوشه‌ی پایین و تیک وضعیت برای پیام ارسالی. */
+@Composable
+private fun MessageBubble(m: SmsItem) {
+    val out = m.isOutgoing
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
+        Card(
+            modifier = Modifier.widthIn(max = 320.dp),
+            shape = RoundedCornerShape(
+                topStart = 18.dp, topEnd = 18.dp,
+                bottomStart = if (out) 18.dp else 4.dp, bottomEnd = if (out) 4.dp else 18.dp,
+            ),
+            colors = CardDefaults.cardColors(
+                containerColor = if (out) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            ),
+        ) {
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 5.dp)) {
+                Text(m.body, color = MaterialTheme.colorScheme.onSurface)
+                Row(
+                    Modifier.align(Alignment.End).padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val z = java.time.Instant.ofEpochMilli(m.date).atZone(java.time.ZoneId.systemDefault())
+                    Text(
+                        "%02d:%02d".format(z.hour, z.minute),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (out) {
+                        Spacer(Modifier.width(3.dp))
+                        SendTicks(m.sendState)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SendTicks(state: SendState) {
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val blue = Color(0xFF2AABEE)
+    when (state) {
+        SendState.SENDING -> Text("🕓", fontSize = 10.sp, color = grey)
+        SendState.SENT -> Text("✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = grey)
+        SendState.DELIVERED -> Text("✓✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = blue, letterSpacing = (-3).sp)
+        SendState.FAILED -> Text("!", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
     }
 }
