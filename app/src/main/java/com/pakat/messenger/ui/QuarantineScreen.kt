@@ -2,6 +2,11 @@
 
 package com.pakat.messenger.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -42,10 +47,37 @@ fun QuarantineScreen(vm: MainViewModel, onBack: () -> Unit) {
     val folders = listOf(Triple("قرنطینه", q, FOLDER_QUARANTINE), Triple("هرزنامه", s, FOLDER_SPAM), Triple("سطل حذف", t, FOLDER_TRASH))
     val (_, current, folder) = folders[tab]
     var confirmClear by remember { mutableStateOf(false) }
+    // انتخاب تکی/گروهی (نگه‌داشتن انگشت روی پیام)
+    var selected by remember(tab) { mutableStateOf<Set<Long>>(emptySet()) }
+    val selecting = selected.isNotEmpty()
+    val ctx = LocalContext.current
+    androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet() }
 
-    Screen("قرنطینه و هرزنامه", onBack = onBack, actions = {
-        TextButton(onClick = { confirmClear = true }) { Text("خالی کردن") }
-    }) { pad ->
+    Screen(
+        if (selecting) "${selected.size} انتخاب شده" else "قرنطینه و هرزنامه",
+        onBack = if (selecting) ({ selected = emptySet() }) else onBack,
+        actions = {
+            if (selecting) {
+                TextButton(onClick = {
+                    val all = current.map { it.id }.toSet()
+                    selected = if (selected.containsAll(all)) emptySet() else all
+                }) { Text("همه") }
+                TextButton(onClick = {
+                    val items = current.filter { it.id in selected }
+                    selected = emptySet()
+                    items.forEach { m -> vm.restore(m) {} }
+                    toast(ctx, "${items.size} پیام بازیابی شد")
+                }) { Text("بازیابی") }
+                TextButton(onClick = {
+                    selected.forEach { vm.deleteBlocked(it) }
+                    toast(ctx, "${selected.size} پیام حذف شد")
+                    selected = emptySet()
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            } else {
+                TextButton(onClick = { confirmClear = true }) { Text("خالی کردن") }
+            }
+        },
+    ) { pad ->
         Column(Modifier.padding(pad)) {
             TabRow(selectedTabIndex = tab) {
                 folders.forEachIndexed { i, f ->
@@ -54,7 +86,14 @@ fun QuarantineScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
             LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current.isEmpty()) item { Text("این پوشه خالی است.") }
-                items(current, key = { it.id }) { m -> BlockedRow(m, vm) }
+                items(current, key = { it.id }) { m ->
+                    BlockedRow(
+                        m, vm,
+                        selected = m.id in selected,
+                        selecting = selecting,
+                        onToggle = { selected = if (m.id in selected) selected - m.id else selected + m.id },
+                    )
+                }
             }
         }
     }
@@ -70,10 +109,24 @@ fun QuarantineScreen(vm: MainViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun BlockedRow(m: BlockedMessage, vm: MainViewModel) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun BlockedRow(
+    m: BlockedMessage,
+    vm: MainViewModel,
+    selected: Boolean = false,
+    selecting: Boolean = false,
+    onToggle: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     var why by remember { mutableStateOf(false) }
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .combinedClickable(onClick = { if (selecting) onToggle() }, onLongClick = onToggle),
+    ) {
     SectionCard {
+        if (selected) Text("✔ انتخاب‌شده", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text("${m.sender} — ${Jalali.format(m.timestamp)}", style = MaterialTheme.typography.titleSmall)
         Text(m.body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
         Text(
@@ -93,5 +146,6 @@ private fun BlockedRow(m: BlockedMessage, vm: MainViewModel) {
             TextButton(onClick = { why = !why }) { Text("چرا؟") }
             TextButton(onClick = { vm.deleteBlocked(m.id) }) { Text("حذف") }
         }
+    }
     }
 }

@@ -42,6 +42,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -191,14 +194,59 @@ fun MessagesScreen(
         }
     }
 
+    // انتخاب تکی/گروهی گفتگوها (نگه‌داشتن انگشت روی یک گفتگو)
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selecting = selected.isNotEmpty()
+    var confirmDelete by remember { mutableStateOf(false) }
+    val selScope = rememberCoroutineScope()
+    androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet() }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("حذف ${selected.size} گفتگو؟") },
+            text = { Text("همه‌ی پیام‌های گفتگوهای انتخاب‌شده برای همیشه از گوشی پاک می‌شوند.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    if (!isDefault) { toast(ctx, "حذف نیازمند پیش‌فرض بودن برنامه است"); return@TextButton }
+                    val keys = selected
+                    selected = emptySet()
+                    selScope.launch {
+                        withContext(Dispatchers.IO) { keys.forEach { SmsStore.deleteConversation(ctx, it) } }
+                        vm.refresh()
+                        toast(ctx, "${keys.size} گفتگو حذف شد")
+                    }
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("انصراف") } },
+        )
+    }
+
     Screen(
-        title = "پاکت",
-        onMenu = onOpenDrawer,
+        title = if (selecting) "${selected.size} انتخاب شده" else "پاکت",
+        onMenu = if (selecting) null else onOpenDrawer,
+        onBack = if (selecting) ({ selected = emptySet() }) else null,
         actions = {
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                Icon(Icons.Default.Search, contentDescription = "جستجو")
+            if (selecting) {
+                IconButton(onClick = {
+                    val all = visible.map { it.key }.toSet()
+                    selected = if (selected.containsAll(all)) emptySet() else all
+                }) { Icon(Icons.Default.Done, contentDescription = "انتخاب همه") }
+                IconButton(onClick = {
+                    val keys = selected
+                    selected = emptySet()
+                    selScope.launch {
+                        withContext(Dispatchers.IO) { keys.forEach { SmsStore.markRead(ctx, it) } }
+                        vm.refresh()
+                    }
+                }) { Icon(Icons.Default.Email, contentDescription = "خوانده شد") }
+                IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, contentDescription = "حذف") }
+            } else {
+                IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+                    Icon(Icons.Default.Search, contentDescription = "جستجو")
+                }
+                IconButton(onClick = onOpenFilters) { Icon(FilterListIcon, contentDescription = "فیلترها") }
             }
-            IconButton(onClick = onOpenFilters) { Icon(FilterListIcon, contentDescription = "فیلترها") }
         },
         fab = {
             FloatingActionButton(
@@ -305,7 +353,14 @@ fun MessagesScreen(
                         }
                         LazyColumn(Modifier.fillMaxSize(), state = listState) {
                             items(visible, key = { it.key }) { c ->
-                                ConversationRow(c, photos[c.key]) { onOpen(c.key) }
+                                ConversationRow(
+                                    c, photos[c.key],
+                                    selected = c.key in selected,
+                                    onLongClick = { selected = selected + c.key },
+                                ) {
+                                    if (selecting) selected = if (c.key in selected) selected - c.key else selected + c.key
+                                    else onOpen(c.key)
+                                }
                             }
                             if (filtering && hasMore && autoLoads >= 3 && !searchingActive) {
                                 item {
@@ -463,12 +518,27 @@ private fun EmptyMessages(text: String) {
 }
 
 @Composable
-private fun ConversationRow(c: Conversation, photo: String? = null, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun ConversationRow(
+    c: Conversation,
+    photo: String? = null,
+    selected: Boolean = false,
+    onLongClick: () -> Unit = {},
+    onClick: () -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth()
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        ContactAvatar(photo, 44.dp) {
+        if (selected) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Default.Check, contentDescription = "انتخاب‌شده", tint = MaterialTheme.colorScheme.onPrimary) }
+        } else ContactAvatar(photo, 44.dp) {
             Box(
                 Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
@@ -819,6 +889,8 @@ private fun MessageBubble(m: SmsItem, onCopy: () -> Unit = {}, onForward: () -> 
     val out = m.isOutgoing
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth(), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
+      // منو به خود حباب لنگر می‌شود تا برای پیام‌های هر دو طرف زیر همان پیام باز شود
+      Box {
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (m.body.isNotBlank()) {
                 DropdownMenuItem(text = { Text("کپی متن") }, onClick = { menu = false; onCopy() })
@@ -862,6 +934,7 @@ private fun MessageBubble(m: SmsItem, onCopy: () -> Unit = {}, onForward: () -> 
                 }
             }
         }
+      }
     }
 }
 
