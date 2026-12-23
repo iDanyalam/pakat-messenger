@@ -78,6 +78,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** true تا وقتی اولین بارگذاری فهرست گفتگوها تمام نشده. */
     val loading = MutableStateFlow(true)
 
+    /** آیا فرستنده‌های قدیمی‌تری برای بارگذاری هست؟ */
+    val hasMore = MutableStateFlow(false)
+    private val loadingMore = MutableStateFlow(false)
+
+    /** تعداد فرستنده‌هایی که الان نگه داشته می‌شوند (با اسکرول ۵۰تا ۵۰تا زیاد می‌شود). */
+    @Volatile private var wanted = SmsStore.PAGE_SIZE
+
+    /** جمع کل پیام‌های خوانده‌نشده (دقیق، مستقل از صفحه‌بندی). */
+    val unreadTotal = MutableStateFlow(0)
+
+    /** نتایج جستجو در کل تاریخچه (null یعنی جستجو فعال نیست). */
+    val searchResults = MutableStateFlow<List<Conversation>?>(null)
+    private var searchJob: kotlinx.coroutines.Job? = null
+
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             refresh()
@@ -135,12 +149,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun loadNow() {
         val app = getApplication<Application>()
-        val (convs, cts) = withContext(Dispatchers.IO) { SmsStore.conversations(app) to ContactBook.loadEntries(app) }
-        conversations.value = convs
+        val (page, cts) = withContext(Dispatchers.IO) { SmsStore.conversations(app, wanted) to ContactBook.loadEntries(app) }
+        val total = withContext(Dispatchers.IO) { SmsStore.unreadByKey(app).values.sum() }
+        conversations.value = page.items
+        hasMore.value = page.hasMore
+        unreadTotal.value = total
         contacts.value = cts
         loading.value = false
         smsVersion.value = smsVersion.value + 1
         defaultSmsVersion.value = defaultSmsVersion.value + 1
+    }
+
+    /** بارگذاری ۵۰ فرستنده‌ی بعدی (قبل از رسیدن کاربر به انتهای فهرست صدا زده می‌شود). */
+    fun loadMore() {
+        if (!hasMore.value || loadingMore.value) return
+        loadingMore.value = true
+        viewModelScope.launch {
+            try {
+                wanted = conversations.value.size + SmsStore.PAGE_SIZE
+                val app = getApplication<Application>()
+                val page = withContext(Dispatchers.IO) { SmsStore.conversations(app, wanted) }
+                conversations.value = page.items
+                hasMore.value = page.hasMore
+            } finally {
+                loadingMore.value = false
+            }
+        }
+    }
+
+    /** جستجو در کل پیام‌ها (با کمی تأخیر تا با هر حرف تایپ‌شده کوئری اجرا نشود). */
+    fun search(query: String) {
+        searchJob?.cancel()
+        if (query.isBlank()) { searchResults.value = null; return }
+        searchJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(250)
+            val app = getApplication<Application>()
+            searchResults.value = withContext(Dispatchers.IO) { SmsStore.search(app, query) }
+        }
     }
 
     /** خواندن دوباره‌ی پیامک‌ها و مخاطبین از گوشی (ادغام‌شده و بدون اجرای موازی). */

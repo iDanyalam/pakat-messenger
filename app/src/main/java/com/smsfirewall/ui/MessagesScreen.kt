@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -150,19 +151,19 @@ fun MessagesScreen(
         }
     }
 
-    val q = TextNorm.normalize(query).trim()
+    val q = query.trim()
     val searchingActive = q.isNotEmpty()
-    val visible = conversations.filter { c ->
+    val searchResults by vm.searchResults.collectAsState()
+    LaunchedEffect(q) { vm.search(q) }
+    val source = if (searchingActive) searchResults.orEmpty() else conversations
+    val visible = source.filter { c ->
         // هنگام جستجو، در همه‌ی گروه‌ها و همه‌ی پیام‌ها (خوانده و نخوانده) جستجو می‌شود.
         val groupOk = searchingActive || selectedGroup == ChatGroups.ALL || groupOf[c.key] == selectedGroup
         val unreadOk = searchingActive || !onlyUnread || c.unread > 0
-        val queryOk = !searchingActive ||
-            c.searchText.contains(q) ||
-            TextNorm.normalize(c.title).contains(q) ||
-            TextNorm.normalize(c.address).contains(q)
-        groupOk && unreadOk && queryOk
+        groupOk && unreadOk
     }
-    val unreadTotal = conversations.sumOf { it.unread }
+    val hasMore by vm.hasMore.collectAsState()
+    val unreadTotal by vm.unreadTotal.collectAsState()
 
     fun markAllRead() {
         vm.markAllRead { changed ->
@@ -264,11 +265,25 @@ fun MessagesScreen(
                             else -> "نتیجه‌ای یافت نشد."
                         },
                     )
-                    else -> LazyColumn(Modifier.fillMaxSize()) {
-                        items(visible, key = { it.key }) { c ->
-                            ConversationRow(c) { onOpen(c.key) }
+                    else -> {
+                        val listState = rememberLazyListState()
+                        // ۱۵ ردیف مانده به انتها، ۵۰ فرستنده‌ی بعدی از قبل بارگذاری می‌شود
+                        val nearEnd by remember {
+                            derivedStateOf {
+                                val info = listState.layoutInfo
+                                val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                info.totalItemsCount > 0 && last >= info.totalItemsCount - 15
+                            }
                         }
-                        item { Spacer(Modifier.height(84.dp)) }
+                        LaunchedEffect(nearEnd, hasMore, searchingActive, visible.size) {
+                            if (nearEnd && hasMore && !searchingActive) vm.loadMore()
+                        }
+                        LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                            items(visible, key = { it.key }) { c ->
+                                ConversationRow(c) { onOpen(c.key) }
+                            }
+                            item { Spacer(Modifier.height(84.dp)) }
+                        }
                     }
                 }
             }
@@ -500,7 +515,7 @@ private fun AddGroupDialog(
 }
 
 @Composable
-fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit) {
+fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfile: () -> Unit = {}) {
     val ctx = LocalContext.current
     val version by vm.smsVersion.collectAsState()
     val contacts by vm.contacts.collectAsState()
@@ -508,14 +523,34 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit) {
     var items by remember { mutableStateOf<List<SmsItem>>(emptyList()) }
     var text by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    var hasOlder by remember(key) { mutableStateOf(false) }
+    var loadingOlder by remember(key) { mutableStateOf(false) }
+    // بارگذاری/به‌روزرسانی جدیدترین پیام‌ها (همان تعدادی که الان نمایش داده شده، حداقل ۵۰)
     LaunchedEffect(tick, version, key) {
-        val (marked, loaded) = withContext(Dispatchers.IO) {
+        val want = maxOf(SmsStore.PAGE_SIZE, items.size)
+        val (marked, page) = withContext(Dispatchers.IO) {
             val changed = SmsStore.markRead(ctx, key)
-            changed to SmsStore.thread(ctx, key)
+            changed to SmsStore.threadPage(ctx, key, 0, want)
         }
         if (marked) vm.refresh()
-        items = loaded
-        if (loaded.isNotEmpty()) listState.scrollToItem(loaded.lastIndex)
+        items = page.items
+        hasOlder = page.hasMore
+    }
+    // ۱۵ پیام مانده به قدیمی‌ترین پیام نمایش‌داده‌شده، ۵۰ پیام قبلی از قبل بارگذاری می‌شود
+    val nearTop by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 15
+        }
+    }
+    LaunchedEffect(nearTop, hasOlder, items.size) {
+        if (!nearTop || !hasOlder || loadingOlder) return@LaunchedEffect
+        loadingOlder = true
+        val page = withContext(Dispatchers.IO) { SmsStore.threadPage(ctx, key, items.size) }
+        items = items + page.items.filter { n -> items.none { it.id == n.id } }
+        hasOlder = page.hasMore
+        loadingOlder = false
     }
     val address = items.firstOrNull()?.address ?: key
     val title = contacts.firstOrNull { it.key == key }?.name ?: address
@@ -527,20 +562,28 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit) {
     var chosenSub by remember(key) { mutableStateOf<Int?>(null) }
     val autoSub = remember(items, sims) {
         val ids = sims.map { it.subId }.toSet()
-        items.lastOrNull { it.subId in ids }?.subId ?: SimCards.defaultSmsSubId().takeIf { it in ids } ?: sims.firstOrNull()?.subId ?: -1
+        items.firstOrNull { it.subId in ids }?.subId ?: SimCards.defaultSmsSubId().takeIf { it in ids } ?: sims.firstOrNull()?.subId ?: -1
     }
     val activeSub = chosenSub?.takeIf { id -> sims.any { it.subId == id } } ?: autoSub
     var simMenu by remember { mutableStateOf(false) }
-    Screen(title, onBack = onBack) { pad ->
+    Screen(
+        title,
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = onOpenProfile) { Icon(Icons.Default.Person, contentDescription = "پروفایل فرستنده") }
+        },
+    ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
             if (items.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("پیامی در این گفتگو نیست.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
+                // جدیدترین پیام پایین صفحه؛ با اسکرول به بالا پیام‌های قدیمی‌تر اضافه می‌شوند
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     state = listState,
+                    reverseLayout = true,
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
