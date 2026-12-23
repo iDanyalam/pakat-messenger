@@ -137,7 +137,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
                     Text("قوانین و فهرست‌ها در یک فایل ذخیره می‌شوند.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Gap()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { exportLauncher.launch("sms-firewall-rules.json") }) { Text("خروجی گرفتن") }
+                        Button(onClick = { exportLauncher.launch("pakat-messenger-rules.json") }) { Text("خروجی گرفتن") }
                         OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("واردکردن") }
                     }
                 }
@@ -148,8 +148,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
                 SectionCard {
                     Text("درباره‌ی برنامه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text("پیام — نسخه‌ی $versionName", style = MaterialTheme.typography.bodyMedium)
-                    Text("توسعه‌دهنده: تیم پیام", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("پاکت مسنجر — نسخه‌ی $versionName", style = MaterialTheme.typography.bodyMedium)
+                    Text("توسعه‌دهنده: تیم پاکت", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(Modifier.height(8.dp))

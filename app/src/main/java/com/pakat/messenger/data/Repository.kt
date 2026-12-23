@@ -28,6 +28,8 @@ fun customChatGroups(entries: List<ListEntry>): Map<String, List<String>> =
     entries.filter { it.listName.startsWith(CHAT_GROUP_PREFIX) }
         .groupBy({ it.listName.removePrefix(CHAT_GROUP_PREFIX) }, { it.value })
 
+private const val DB_NAME = "pakat-messenger.db"
+
 object Graph {
     lateinit var appContext: Context
         private set
@@ -44,7 +46,16 @@ object Graph {
         synchronized(this) {
             if (ready) return
             appContext = context.applicationContext
-            db = Room.databaseBuilder(appContext, AppDatabase::class.java, "smsfirewall.db").addMigrations(MIGRATION_1_2).build()
+            // انتقال پایگاه‌داده از نام قدیمی (نسخه‌های ≤ 2.6.0) بدون از دست رفتن داده
+            val newDb = appContext.getDatabasePath(DB_NAME)
+            val oldDb = appContext.getDatabasePath("smsfirewall.db")
+            if (!newDb.exists() && oldDb.exists()) {
+                listOf("", "-wal", "-shm", "-journal").forEach { sfx ->
+                    val f = java.io.File(oldDb.path + sfx)
+                    if (f.exists()) f.renameTo(java.io.File(newDb.path + sfx))
+                }
+            }
+            db = Room.databaseBuilder(appContext, AppDatabase::class.java, DB_NAME).addMigrations(MIGRATION_1_2).build()
             ready = true
         }
     }

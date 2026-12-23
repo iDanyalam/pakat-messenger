@@ -192,7 +192,7 @@ fun MessagesScreen(
     }
 
     Screen(
-        title = "پیام",
+        title = "پاکت مسنجر",
         onMenu = onOpenDrawer,
         actions = {
             IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {

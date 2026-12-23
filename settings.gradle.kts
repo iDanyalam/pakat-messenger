@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "SmsFirewall"
+rootProject.name = "PakatMessenger"
 include(":app", ":engine")
