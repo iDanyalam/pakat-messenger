@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,8 +66,10 @@ fun ContactsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onOpenDrawer: ()
         q.isEmpty() || TextNorm.normalize(c.name).contains(q) || c.key.contains(q)
     }
 
-    Screen("مخاطبین", onMenu = onOpenDrawer) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+    // قرص ناوبری شناور پایین-راست؛ فهرست تا لبه‌ی پایین صفحه زیر آن می‌رود و (در ظاهر شیشه‌ای) تار دیده می‌شود
+    Screen("مخاطبین", onMenu = onOpenDrawer, glassOverlay = true, bottomNav = true) { pad ->
+        val listBottom = floatingBottomPadding()
+        Column(Modifier.fillMaxSize().glassSource().padding(top = pad.calculateTopPadding())) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -97,7 +100,7 @@ fun ContactsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onOpenDrawer: ()
                         textAlign = TextAlign.Center,
                     )
                 }
-                else -> LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = listBottom)) {
                     items(visible, key = { it.key }) { c ->
                         Row(
                             Modifier.fillMaxWidth().clickable { onOpen(c.key) }.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -125,7 +128,6 @@ fun ContactsScreen(vm: MainViewModel, onOpen: (String) -> Unit, onOpenDrawer: ()
                             color = MaterialTheme.colorScheme.outlineVariant,
                         )
                     }
-                    item { Spacer(Modifier.height(84.dp)) }
                 }
             }
         }

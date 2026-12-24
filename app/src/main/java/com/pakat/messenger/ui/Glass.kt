@@ -24,6 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -71,7 +75,8 @@ val LocalHaze = compositionLocalOf<HazeState?> { null }
 @Composable
 fun glassActive(): Boolean = LocalGlassOn.current
 
-private const val BLUR_DP = 24
+// شعاع تاری قاب‌ها: ۲۲dp؛ با رنگ کم‌رنگ (tint با آلفای پایین) تا تاری محتوای زیر واقعاً دیده شود
+private const val BLUR_DP = 22
 private val DIALOG_BLUR = 28.dp
 
 /** وضعیت حالت صرفه‌جویی باتری، با به‌روزرسانی زنده. */
@@ -145,7 +150,10 @@ fun Modifier.glassBackdrop(): Modifier {
 fun Modifier.glassSource(): Modifier {
     val h = LocalHaze.current
     if (!glassActive() || h == null) return this
-    return this.glassBackdrop().haze(h)
+    // ترتیب مهم است: haze بیرونی است و فقط چیزی را ضبط می‌کند که «بعد» از آن کشیده می‌شود.
+    // قبلاً گرادیان پس‌زمینه بیرون از haze بود، پس داخل لایه‌ی تاری فقط ردیف‌های فهرست روی رنگ سیاه
+    // پس‌زمینه‌ی Haze می‌آمد و نوار بالا مثل یک رنگ تخت دیده می‌شد. حالا گرادیان هم جزو منبع تاری است.
+    return this.haze(h).glassBackdrop()
 }
 
 /**
@@ -159,9 +167,10 @@ fun Modifier.glassChrome(shape: Shape = RectangleShape, edge: Boolean = true, bl
     val blur = LocalGlassBlur.current
     val scheme = MaterialTheme.colorScheme
     val dark = isDark(scheme.background)
-    val tint = scheme.surface.copy(alpha = if (dark) 0.58f else 0.60f)
+    // tint کم‌رنگ (قبلاً ~۶۰٪ بود و تاری زیر آن عملاً دیده نمی‌شد)
+    val tint = scheme.surface.copy(alpha = if (dark) 0.34f else 0.46f)
     val fallback = scheme.surface.copy(alpha = if (dark) 0.88f else 0.90f)
-    val edgeColor = if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.70f)
+    val edgeColor = if (dark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.70f)
     var m = this.clip(shape)
     m = if (h != null && blur) {
         m.hazeChild(
@@ -170,10 +179,12 @@ fun Modifier.glassChrome(shape: Shape = RectangleShape, edge: Boolean = true, bl
                 backgroundColor = scheme.background,
                 tint = HazeTint(tint),
                 blurRadius = blurRadius,
-                noiseFactor = 0.05f,
+                noiseFactor = 0.08f,
                 fallbackTint = HazeTint(fallback),
             ),
         ) {
+            // پیش‌فرض Haze روی API 31 تاری را خاموش می‌کند؛ اینجا فقط وقتی می‌رسیم که API ≥ 32 باشد
+            // (LocalGlassBlur)، پس صریحاً روشن می‌کنیم تا به پیش‌فرض کتابخانه وابسته نباشد.
             blurEnabled = true
             inputScale = HazeInputScale.Fixed(0.5f)
         }
@@ -278,3 +289,38 @@ fun Modifier.glassBottomEdge(): Modifier {
         drawLine(c, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
     }
 }
+
+/* ---------------- کنترل‌های شناور پایین صفحه (قرص ناوبری + دکمه‌ی پیام جدید) ---------------- */
+
+/** ارتفاع مشترک کنترل‌های شناور پایین: قرص «گفتگوها/مخاطبین» و دکمه‌ی «پیام جدید». */
+val FloatingControlHeight: Dp = 56.dp
+
+/** فاصله‌ی کنترل‌های شناور از لبه‌های صفحه (به‌علاوه‌ی ارتفاع نوار ناوبری سیستم). */
+val FloatingControlMargin: Dp = 16.dp
+
+/**
+ * قرص ناوبری پایین که AppRoot برای صفحه‌های اصلی (گفتگوها، مخاطبین) فراهم می‌کند.
+ * خود صفحه آن را داخل همان Box ای می‌کشد که منبع تاری (Haze) دارد، تا قرص واقعاً فهرست زیرش را تار کند.
+ */
+val LocalBottomNav = compositionLocalOf<(@Composable (Modifier) -> Unit)?> { null }
+
+/** فاصله‌ی پایین لازم برای فهرست‌ها تا آخرین ردیف زیر کنترل‌های شناور پنهان نماند. */
+@Composable
+fun floatingBottomPadding(): Dp {
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return nav + FloatingControlHeight + FloatingControlMargin * 2
+}
+
+/**
+ * سطح کنترل شناور: در ظاهر شیشه‌ای همان شیشه‌ی تار قاب‌ها با لبه‌ی ظریف
+ * (با صرفه‌جویی باتری/اندروید ۱۲.۰ رنگ نیمه‌شفاف پررنگ)؛ در حالت عادی سطح توپر با سایه‌ی ملایم.
+ */
+@Composable
+fun Modifier.floatingSurface(shape: Shape): Modifier =
+    if (glassActive()) {
+        this.glassChrome(shape)
+    } else {
+        this.shadow(4.dp, shape, clip = false)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant, shape)
+    }

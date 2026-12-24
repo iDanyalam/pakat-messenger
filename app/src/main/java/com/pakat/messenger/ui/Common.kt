@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -82,9 +83,23 @@ fun Screen(
     fab: @Composable () -> Unit = {},
     centerTitle: Boolean = false,
     glassOverlay: Boolean = false,
+    bottomNav: Boolean = false,
+    bottomAction: (@Composable (Modifier) -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val glass = glassActive()
+    // کنترل‌های شناور پایین: قرص ناوبری در «راست» واقعی صفحه و دکمه‌ی کنش (پیام جدید) در «چپ» واقعی،
+    // هم‌قد و هم‌تراز. از AbsoluteAlignment استفاده می‌شود چون در چیدمان راست‌به‌چپ End یعنی چپ.
+    // هیچ نوار/پس‌زمینه‌ای پشت آن‌ها نیست؛ محتوا تا لبه‌ی پایین صفحه زیرشان اسکرول می‌شود.
+    val navBar = if (bottomNav) LocalBottomNav.current else null
+    val floating: @Composable () -> Unit = {
+        if (navBar != null || bottomAction != null) {
+            Box(Modifier.fillMaxSize().navigationBarsPadding().padding(FloatingControlMargin)) {
+                navBar?.invoke(Modifier.align(androidx.compose.ui.AbsoluteAlignment.BottomRight))
+                bottomAction?.invoke(Modifier.align(androidx.compose.ui.AbsoluteAlignment.BottomLeft))
+            }
+        }
+    }
     val hazeState = remember { dev.chrisbanes.haze.HazeState() }
     val scaffold: @Composable () -> Unit = {
         Scaffold(
@@ -118,11 +133,18 @@ fun Screen(
         )
     }
     if (!glass) {
-        scaffold()
+        Box(Modifier.fillMaxSize()) {
+            scaffold()
+            floating()
+        }
     } else {
-        // پس‌زمینه‌ی گرادیان پشت کل صفحه؛ اگر صفحه محتوایش را زیر نوار ببرد، همان محتوا تار دیده می‌شود
+        // پس‌زمینه‌ی گرادیان پشت کل صفحه؛ اگر صفحه محتوایش را زیر نوار ببرد، همان محتوا تار دیده می‌شود.
+        // کنترل‌های شناور هم داخل همین Provider هستند تا با همان HazeState فهرست زیرشان را تار کنند.
         androidx.compose.runtime.CompositionLocalProvider(LocalHaze provides if (glassOverlay) hazeState else null) {
-            Box(Modifier.fillMaxSize().glassBackdrop()) { scaffold() }
+            Box(Modifier.fillMaxSize().glassBackdrop()) {
+                scaffold()
+                floating()
+            }
         }
     }
 }

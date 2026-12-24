@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -224,19 +225,20 @@ fun AppRoot(
             }
         },
     ) {
+        // ریشه‌ی «نوار سیاه پایین صفحه»: قرص ناوبری قبلاً در bottomBar همین Scaffold بود. Scaffold برای
+        // bottomBar یک ردیف تمام‌عرض (ارتفاع قرص + نوار ناوبری سیستم) رزرو می‌کرد و NavHost را بالای آن
+        // تمام می‌کرد؛ آن ردیف خالی رنگ containerColor (پس‌زمینه‌ی سیاه تم تیره) را نشان می‌داد و فهرست
+        // هرگز زیر قرص نمی‌رفت. حالا bottomBar نداریم: قرص و دکمه‌ی پیام جدید شناورند و خود صفحه
+        // (Screen) آن‌ها را روی محتوای تمام‌صفحه می‌کشد؛ نوار ناوبری سیستم شفاف است و فقط padding می‌گیرد.
+        val pillNav: @Composable (Modifier) -> Unit = { m ->
+            BottomPillNav(m, selectedRoute = route, unread = unreadTotal, onSelect = { goTab(nav, it) })
+        }
+        val bottomNav: (@Composable (Modifier) -> Unit)? = if (showBottomBar) pillNav else null
+        androidx.compose.runtime.CompositionLocalProvider(LocalBottomNav provides bottomNav) {
         Scaffold(
             modifier = contentModifier,
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (showBottomBar) {
-                    BottomPillNav(
-                        selectedRoute = route,
-                        unread = unreadTotal,
-                        onSelect = { goTab(nav, it) },
-                    )
-                }
-            },
         ) { pad ->
             NavHost(nav, startDestination = "conversations", modifier = Modifier.padding(pad).consumeWindowInsets(pad)) {
                 composable("conversations") {
@@ -245,8 +247,6 @@ fun AppRoot(
                         onOpen = { nav.navigate("thread/" + Uri.encode(it)) },
                         onOpenFilters = { nav.navigate("filters") },
                         onOpenDrawer = { openDrawer() },
-                        onOpenSettings = { nav.navigate("settings") },
-                        onOpenQuarantine = { nav.navigate("quarantine") },
                     )
                 }
                 composable("contacts") {
@@ -290,6 +290,7 @@ fun AppRoot(
                 composable("lists") { ListsScreen(vm, onBack = { nav.popBackStack() }) }
                 composable("dashboard") { DashboardScreen(vm, onBack = { nav.popBackStack() }) }
             }
+        }
         }
     }
 
@@ -504,34 +505,35 @@ private fun DrawerItem(
     }
 }
 
-/** نوار پایین شناور و قرصی‌شکل (Conversations / Contacts در اسکرین‌شات). */
+/**
+ * قرص ناوبری شناور (گفتگوها / مخاطبین): جمع‌وجور، هم‌قد دکمه‌ی پیام جدید، شیشه‌ای در ظاهر شیشه‌ای.
+ * جای آن (گوشه‌ی پایین-راست) را [Screen] تعیین می‌کند.
+ */
 @Composable
-private fun BottomPillNav(selectedRoute: String?, unread: Int, onSelect: (String) -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
-        contentAlignment = Alignment.Center,
+private fun BottomPillNav(modifier: Modifier, selectedRoute: String?, unread: Int, onSelect: (String) -> Unit) {
+    Row(
+        modifier
+            .height(FloatingControlHeight)
+            .floatingSurface(PillShape)
+            .padding(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Surface(shape = PillShape, color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 3.dp) {
-            Row(
-                Modifier.padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                PillNavItem("گفتگوها", ChatIcon, selected = selectedRoute == "conversations", badge = unread) { onSelect("conversations") }
-                PillNavItem("مخاطبین", Icons.Default.Person, selected = selectedRoute == "contacts") { onSelect("contacts") }
-            }
-        }
+        PillNavItem("گفتگوها", ChatIcon, selected = selectedRoute == null || selectedRoute == "conversations", badge = unread) { onSelect("conversations") }
+        PillNavItem("مخاطبین", Icons.Default.Person, selected = selectedRoute == "contacts") { onSelect("contacts") }
     }
 }
 
 @Composable
 private fun PillNavItem(label: String, icon: ImageVector, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+    val selBg = if (glassActive()) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh
     Row(
         Modifier
+            .fillMaxHeight()
             .clip(PillShape)
-            .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+            .background(if (selected) selBg else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(

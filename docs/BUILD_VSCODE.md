@@ -41,6 +41,17 @@ app/build/outputs/apk/debug/app-debug.apk
 ```
 این APK با کلید debug امضا می‌شود و مستقیم قابل نصب است.
 
+### امضای ثابت debug
+از نسخه‌ی 2.7.0 همه‌ی APKهای debug (ساخت محلی و CI گیت‌هاب) با **یک کلید ثابت** امضا می‌شوند که در مخزن است:
+`app/debug.keystore` (نوع JKS، alias: `androiddebugkey`، رمز مخزن و کلید: `android`، اعتبار ۳۰ ساله).
+تنظیمش در `app/build.gradle.kts` (`signingConfigs.getByName("debug")`) است. این کلید فقط برای debug و غیرمحرمانه است؛
+امضای release جداست و همچنان از `keystore.properties` خوانده می‌شود.
+
+- نتیجه: هر APK debug جدید **روی نسخه‌ی debug قبلی نصب (به‌روزرسانی) می‌شود** و داده‌ها می‌مانند.
+- فقط **یک بار** باید نسخه‌ی debug قبلی را حذف کنید، چون buildهای پیش از این تغییر هرکدام با کلید تصادفی امضا شده بودند.
+- نسخه‌ی debug شناسه‌ی `com.pakat.messenger.debug` دارد (applicationIdSuffix)، پس کنار نسخه‌ی release نصب می‌شود و جایگزین آن نیست.
+- اثر انگشت کلید: SHA-256 `3C:E6:0E:75:8A:7D:B9:A1:7F:E0:3E:79:7F:97:EF:55:5F:95:AC:A0:CD:56:B6:08:B9:2A:66:4F:B7:E3:84:81`
+
 ## ۵) نصب روی گوشی
 **روش USB:** در گوشی «Developer options → USB debugging» را روشن کنید، کابل بزنید و:
 ```

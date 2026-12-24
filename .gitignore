@@ -8,4 +8,6 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+# استثنا: کلید ثابت و غیرمحرمانه‌ی debug (فقط برای امضای نسخه‌ی debug)
+!app/debug.keystore
 *.p12

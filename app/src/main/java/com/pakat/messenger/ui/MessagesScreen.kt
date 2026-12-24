@@ -112,8 +112,6 @@ fun MessagesScreen(
     onOpen: (String) -> Unit,
     onOpenFilters: () -> Unit,
     onOpenDrawer: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenQuarantine: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val conversations by vm.conversations.collectAsState()
@@ -258,15 +256,19 @@ fun MessagesScreen(
                 IconButton(onClick = onOpenFilters) { Icon(FilterListIcon, contentDescription = "فیلترها") }
             }
         },
-        fab = {
-            FloatingActionButton(
-                onClick = { showNewMessage = true },
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ) { Icon(ChatIcon, contentDescription = "پیام جدید") }
+        // قرص «گفتگوها/مخاطبین» پایین-راست و دکمه‌ی «پیام جدید» پایین-چپ، هم‌قد و شیشه‌ای (Screen جایشان را تعیین می‌کند)
+        bottomNav = true,
+        bottomAction = { m ->
+            Box(
+                m.size(FloatingControlHeight)
+                    .floatingSurface(CircleShape)
+                    .clickable(onClickLabel = "پیام جدید") { showNewMessage = true },
+                contentAlignment = Alignment.Center,
+            ) { Icon(ChatIcon, contentDescription = "پیام جدید", tint = MaterialTheme.colorScheme.onSurface) }
         },
     ) { pad ->
+        // فاصله‌ی پایین فهرست تا آخرین گفتگو زیر کنترل‌های شناور پنهان نماند (فهرست خودش تا لبه‌ی صفحه می‌رود)
+        val listBottom = floatingBottomPadding()
         // سربرگ: کارت‌ها، جستجو و نوار پوشه‌ها
         val header: @Composable () -> Unit = {
             BulkProgressBanner(vm)
@@ -300,9 +302,10 @@ fun MessagesScreen(
             }
             // ردیف گروه‌ها + آیکن فیلتر + جستجو + منوی بیشتر (مثل اسکرین‌شات)
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // هر پوشه یک چیپ گرد جدا با فاصله؛ یک ردیف افقی قابل اسکرول
                 Row(
-                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // لمس: نمایش پوشه • نگه‌داشتن: ویرایش پوشه
@@ -322,9 +325,8 @@ fun MessagesScreen(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("خواندن همه‌ی پیام‌ها") }, onClick = { menuOpen = false; markAllRead() })
                         DropdownMenuItem(text = { Text("مدیریت پوشه‌ها") }, onClick = { menuOpen = false; showManageFolders = true })
-                        DropdownMenuItem(text = { Text("فیلترها") }, onClick = { menuOpen = false; onOpenFilters() })
-                        DropdownMenuItem(text = { Text("قرنطینه") }, onClick = { menuOpen = false; onOpenQuarantine() })
-                        DropdownMenuItem(text = { Text("تنظیمات") }, onClick = { menuOpen = false; onOpenSettings() })
+                        // «فیلترها»، «قرنطینه» و «تنظیمات» از این منو برداشته شدند؛ در منوی کناری هستند
+                        // (و دکمه‌ی فیلتر نوار بالا سر جایش است).
                     }
                 }
             }
@@ -369,7 +371,7 @@ fun MessagesScreen(
                             vm.loadMore()
                         }
                     }
-                    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = listTop)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = listTop, bottom = listBottom)) {
                         items(visible, key = { it.key }) { c ->
                             ConversationRow(
                                 c, photos[c.key],
@@ -387,13 +389,13 @@ fun MessagesScreen(
                                 }
                             }
                         }
-                        item { Spacer(Modifier.height(84.dp)) }
                     }
                 }
             }
         }
         if (!glass) {
-            Column(Modifier.padding(pad).fillMaxSize()) {
+            // فقط فاصله‌ی بالا (نوار بالا)؛ پایین فهرست تا لبه‌ی صفحه زیر کنترل‌های شناور می‌رود
+            Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) {
                 header()
                 Box(Modifier.weight(1f).fillMaxWidth()) { body(0.dp) }
             }

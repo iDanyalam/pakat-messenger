@@ -26,6 +26,15 @@ android {
     }
 
     signingConfigs {
+        // امضای ثابت نسخه‌ی debug: همه‌ی APKهای debug (محلی و CI) با همین کلید امضا می‌شوند تا نسخه‌ی جدید
+        // روی نسخه‌ی قبلی نصب (به‌روزرسانی) شود. این کلید فقط برای debug است و رمز نیست (رمزها همان
+        // مقدار استاندارد "android" هستند). امضای release جداست و دست نخورده.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystoreProps.containsKey("storeFile")) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
@@ -39,6 +48,7 @@ android {
 
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
