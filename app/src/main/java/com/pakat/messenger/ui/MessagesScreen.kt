@@ -85,10 +85,11 @@ import androidx.compose.ui.unit.dp
 import com.pakat.messenger.sms.SendState
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.widthIn
-import com.pakat.messenger.data.CHAT_GROUP_PREFIX
 import com.pakat.messenger.data.LIST_PROMO
 import com.pakat.messenger.data.RefreshBus
 import com.pakat.messenger.data.customChatGroups
+import com.pakat.messenger.data.folderMeta
+import com.pakat.messenger.engine.ChatFolders
 import com.pakat.messenger.engine.ChatGroups
 import com.pakat.messenger.engine.Jalali
 import com.pakat.messenger.engine.TextNorm
@@ -130,6 +131,8 @@ fun MessagesScreen(
     var autoLoads by remember(onlyUnread, selectedGroup) { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var showAddGroup by remember { mutableStateOf(false) }
+    var editFolder by remember { mutableStateOf<String?>(null) }
+    var showManageFolders by remember { mutableStateOf(false) }
     var showNewMessage by remember { mutableStateOf(false) }
 
     val canRead = ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
@@ -144,25 +147,30 @@ fun MessagesScreen(
     }
 
     val customGroups = remember(entries) { customChatGroups(entries) }
+    val folders = remember(entries) { folderMeta(entries) }
     val promoWords = remember(entries) { entries.filter { it.listName == LIST_PROMO }.map { it.value } }
-    val builtinChips = listOf(
-        ChatGroups.ALL to "همه",
-        ChatGroups.CONTACTS to "مخاطبین",
-        ChatGroups.BANK to "بانک",
-        ChatGroups.OTP to "احراز هویت",
-        ChatGroups.PROMO to "تبلیغات",
-    )
     val customNames = remember(customGroups) {
-        customGroups.keys.filter { it !in ChatGroups.BUILTIN_SET }.sorted()
+        customGroups.keys.filter { it !in ChatGroups.BUILTIN_SET }
     }
+    // پوشه‌های قابل نمایش به ترتیب کاربر (گروه‌های داخلی + سفارشی، بدون پنهان‌ها)
+    val visibleFolders = remember(customNames, folders) { ChatFolders.visibleKeys(customNames, folders) }
     // گروه هر گفتگو بر اساس چند پیام آخر، مخاطب بودن فرستنده و گروه‌های سفارشی
     val groupOf = remember(conversations, customGroups, promoWords) {
         conversations.associate { c ->
             c.key to ChatGroups.classify(c.address, c.recentText.ifEmpty { c.last.body }, c.isContact, customGroups, promoWords)
         }
     }
-    LaunchedEffect(customNames, selectedGroup) {
-        if (selectedGroup != ChatGroups.ALL && selectedGroup !in ChatGroups.BUILTIN_SET && selectedGroup !in customNames) {
+    // پوشه‌ای که تازه ساخته/تغییرنام داده شده، وقتی در پایگاه‌داده ثبت شد انتخاب می‌شود
+    var pendingFolder by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(visibleFolders, selectedGroup, pendingFolder) {
+        val p = pendingFolder
+        if (p != null && p in visibleFolders) {
+            selectedGroup = p
+            pendingFolder = null
+        } else if (p != null && p in customNames) {
+            // ثبت شده ولی پنهان است
+            pendingFolder = null
+        } else if (p == null && selectedGroup !in visibleFolders) {
             selectedGroup = ChatGroups.ALL
         }
     }
@@ -293,11 +301,13 @@ fun MessagesScreen(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    builtinChips.forEach { (key, label) ->
-                        GroupChip(label, selected = selectedGroup == key) { selectedGroup = key }
-                    }
-                    customNames.forEach { name ->
-                        GroupChip(name, selected = selectedGroup == name) { selectedGroup = name }
+                    // لمس: نمایش پوشه • نگه‌داشتن: ویرایش پوشه
+                    visibleFolders.forEach { key ->
+                        GroupChip(
+                            ChatFolders.label(key, folders),
+                            selected = selectedGroup == key,
+                            onLongClick = { editFolder = key },
+                        ) { selectedGroup = key }
                     }
                     IconButton(onClick = { showAddGroup = true }) {
                         Icon(Icons.Default.Add, contentDescription = "گروه جدید", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -307,6 +317,7 @@ fun MessagesScreen(
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "بیشتر") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("خواندن همه‌ی پیام‌ها") }, onClick = { menuOpen = false; markAllRead() })
+                        DropdownMenuItem(text = { Text("مدیریت پوشه‌ها") }, onClick = { menuOpen = false; showManageFolders = true })
                         DropdownMenuItem(text = { Text("فیلترها") }, onClick = { menuOpen = false; onOpenFilters() })
                         DropdownMenuItem(text = { Text("قرنطینه") }, onClick = { menuOpen = false; onOpenQuarantine() })
                         DropdownMenuItem(text = { Text("تنظیمات") }, onClick = { menuOpen = false; onOpenSettings() })
@@ -378,19 +389,26 @@ fun MessagesScreen(
     }
 
     if (showAddGroup) {
-        AddGroupDialog(
-            customNames = customNames,
+        FolderEditDialog(
+            vm = vm,
+            editKey = null,
+            entries = entries,
             onDismiss = { showAddGroup = false },
-            onSave = { name, rules ->
-                rules.forEach { vm.addToList(CHAT_GROUP_PREFIX + name, it) }
-                selectedGroup = name
-                showAddGroup = false
-            },
-            onDelete = { name ->
-                vm.removeChatGroup(name)
-                if (selectedGroup == name) selectedGroup = ChatGroups.ALL
-            },
+            onSaved = { name -> pendingFolder = name },
         )
+    }
+    editFolder?.let { key ->
+        FolderEditDialog(
+            vm = vm,
+            editKey = key,
+            entries = entries,
+            onDismiss = { editFolder = null },
+            onSaved = { name -> if (selectedGroup == key && name != key) pendingFolder = name },
+            onDeleted = { if (selectedGroup == key) selectedGroup = ChatGroups.ALL },
+        )
+    }
+    if (showManageFolders) {
+        FolderManagerDialog(vm = vm, entries = entries, onDismiss = { showManageFolders = false })
     }
     if (showNewMessage) {
         var number by remember { mutableStateOf("") }
@@ -592,66 +610,6 @@ private fun ConversationRow(
         modifier = Modifier.padding(start = 72.dp, end = 16.dp),
         thickness = 0.6.dp,
         color = MaterialTheme.colorScheme.outlineVariant,
-    )
-}
-
-@Composable
-private fun AddGroupDialog(
-    customNames: List<String>,
-    onDismiss: () -> Unit,
-    onSave: (String, List<String>) -> Unit,
-    onDelete: (String) -> Unit,
-) {
-    val ctx = LocalContext.current
-    var name by remember { mutableStateOf("") }
-    var rules by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        title = { Text("گروه‌بندی جدید") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "پیام‌هایی که فرستنده یا متن آن‌ها با یکی از الگوهای زیر مطابقت داشته باشد در این گروه قرار می‌گیرند.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("نام گروه (مثلاً فروشگاه)") }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    rules, { rules = it }, Modifier.fillMaxWidth(),
-                    label = { Text("فرستنده یا کلمه‌ها (هر خط یک مورد)") },
-                    placeholder = { Text("مثلاً 700* یا سفارش") },
-                    minLines = 3,
-                )
-                if (customNames.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text("گروه‌های سفارشی موجود", style = MaterialTheme.typography.titleSmall)
-                    customNames.forEach { g ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(g, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            IconButton(onClick = { onDelete(g) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "حذف گروه", tint = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val n = name.trim()
-                val values = rules.split('\n', ',', '،').map { it.trim() }.filter { it.isNotEmpty() }
-                when {
-                    n.isEmpty() -> toast(ctx, "نام گروه را وارد کنید")
-                    n in ChatGroups.BUILTIN_SET -> toast(ctx, "این نام رزرو شده است؛ نام دیگری انتخاب کنید")
-                    values.isEmpty() -> toast(ctx, "حداقل یک فرستنده یا کلمه وارد کنید")
-                    else -> onSave(n, values)
-                }
-            }) { Text("ذخیره") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
     )
 }
 

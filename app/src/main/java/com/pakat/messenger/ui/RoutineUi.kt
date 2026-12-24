@@ -2,6 +2,7 @@ package com.pakat.messenger.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -163,14 +164,15 @@ fun RoutineAddRow(label: String, onClick: () -> Unit) {
     }
 }
 
-/** چیپ گروه پیام‌ها (مثل All / Contacts / Bank در اسکرین‌شات). */
+/** چیپ گروه پیام‌ها (مثل All / Contacts / Bank در اسکرین‌شات). نگه‌داشتن انگشت: [onLongClick] (مثلاً ویرایش پوشه). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun GroupChip(label: String, selected: Boolean, onClick: () -> Unit) {
+fun GroupChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(PillShape)
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

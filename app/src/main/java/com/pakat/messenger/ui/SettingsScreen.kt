@@ -75,6 +75,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
 
     Screen("تنظیمات", onBack = onBack) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // فقط وقتی مجوزی گرفته شده باشد دیده می‌شود
+            item { MissingPermissionsCard() }
             // ---------- تنظیمات ظاهری: فونت، اندازه‌ی فونت، حالت تیره/روشن/خودکار ----------
             item {
                 SectionCard {
@@ -315,6 +317,7 @@ internal fun ScanInboxCard(vm: MainViewModel) {
 @Composable
 fun ListsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val entries by vm.listEntries.collectAsState()
+    var showFolders by remember { mutableStateOf(false) }
     Screen("فهرست‌ها", onBack = onBack) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -329,6 +332,19 @@ fun ListsScreen(vm: MainViewModel, onBack: () -> Unit) {
             item { ListSection("دامنه‌های کوتاه‌کننده‌ی لینک", "مثلاً bit.ly", LIST_SHORT, entries, vm, "برای شرط «لینک کوتاه‌شده»") }
             item { ListSection("کلمات تبلیغاتی", "عبارت تبلیغاتی", LIST_PROMO, entries, vm, "برای شرط «شامل کلمات تبلیغاتی» و گروه تبلیغات") }
             item { GroupsSection(entries, vm) }
+            item {
+                SectionCard {
+                    Text("پوشه‌های گفتگو", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "نام، الگوها، ترتیب و نمایش پوشه‌های صفحه‌ی گفتگوها (مخاطبین، بانک، … و پوشه‌های خودتان).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Gap()
+                    OutlinedButton(onClick = { showFolders = true }) { Text("مدیریت پوشه‌ها") }
+                }
+            }
         }
     }
+    if (showFolders) FolderManagerDialog(vm = vm, entries = entries, onDismiss = { showFolders = false })
 }

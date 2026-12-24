@@ -108,6 +108,10 @@ interface ListDao {
     @Query("DELETE FROM list_entries WHERE listName = :list")
     suspend fun removeList(list: String)
 
+    /** حذف همه‌ی فهرست‌هایی که نامشان با [prefix] شروع می‌شود (بدون حساسیت به % و _). */
+    @Query("DELETE FROM list_entries WHERE substr(listName, 1, length(:prefix)) = :prefix")
+    suspend fun removeListsWithPrefix(prefix: String)
+
     @Query("DELETE FROM list_entries")
     suspend fun clear()
 }

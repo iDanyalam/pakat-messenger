@@ -14,9 +14,10 @@
 
 ## امکانات
 - **فیلتر هوشمند و آفلاین**: موتور قوانین «اگر … آنگاه …» با شرط‌های ترکیبی (و/یا/نه)، استثنا و اولویت؛ با توضیح کوتاه برای هر شرط و اقدام.
+- **سه حالت فیلتر**: «ساده» (فقط تبلیغ آشکار)، «پیشرفته» (پیش‌فرض) و «سخت‌گیرانه» (قرنطینه‌ی همه‌ی ناشناس‌ها جز بانک و کد ورود)؛ بعد از انتخاب هم هر فیلتر قابل تغییر است و فیلترهای خودتان دست نمی‌خورند.
 - **قرنطینه، هرزنامه و سطل**: پیام‌های فیلترشده جدا نگه داشته می‌شوند، با یک دکمه بازیابی یا یکجا پاک می‌شوند (هرزنامه و سطل بعد از ۳۰ روز خودکار پاک می‌شوند).
 - **اسکن کل صندوق**: همه‌ی پیام‌های قبلی گوشی، از اولین تا آخرین، با فیلترهای فعلی دسته‌بندی می‌شوند.
-- **گروه‌بندی گفتگوها**: مخاطبین، بانک، کد ورود، تبلیغات و گروه‌های دلخواه شما.
+- **پوشه‌های گفتگو**: مخاطبین، بانک، کد ورود، تبلیغات و پوشه‌های دلخواه شما؛ با نگه‌داشتن انگشت روی هر پوشه نام، الگوها و نمایشش را ویرایش کنید و از «مدیریت پوشه‌ها» ترتیبشان را عوض کنید.
 - **کد ورود**: در اعلان پیام کد تأیید، دکمه‌ی «کپی کد» هست و اعلان یک دقیقه بعد خودش پاک می‌شود.
 - **تیک تحویل به سبک تلگرام**: یک تیک خاکستری برای ارسال، دو تیک آبی برای تحویل.
 - **MMS**: دریافت و نمایش پیام‌های چندرسانه‌ای (متن و عکس).
@@ -77,6 +78,8 @@
 Pakat Messenger is a full SMS/MMS app that filters spam and promotional texts **on the device, with no internet permission**, and keeps bank messages, one-time codes and contacts apart.
 
 - Offline rule engine (IF … THEN …, AND/OR/NOT, exceptions, priorities) with quarantine, spam and trash folders
+- Three filter modes — Simple, Advanced (default) and Strict — that only swap the built-in rules; your own rules are never touched
+- Editable conversation folders (rename, patterns, order, hide/delete)
 - Scan and classify the whole existing inbox
 - One-tap "copy code" for OTP notifications (auto-dismissed after a minute)
 - Telegram-style delivery ticks, MMS receive/display, dual-SIM with your SIM names, contact photos

@@ -140,7 +140,7 @@ val APP_PERMISSIONS = arrayOf(
     Manifest.permission.POST_NOTIFICATIONS,
 )
 
-/** کارت وضعیت «برنامه‌ی پیش‌فرض پیامک» + دکمه‌ی درخواست نقش و مجوزها. */
+/** کارت «برنامه‌ی پیش‌فرض پیامک» با دکمه‌ی درخواست نقش؛ وقتی برنامه پیش‌فرض است چیزی نشان نمی‌دهد. */
 @Composable
 fun DefaultSmsCard() {
     val ctx = LocalContext.current
@@ -171,16 +171,15 @@ fun DefaultSmsCard() {
             dismissButton = { TextButton(onClick = { showRestricted = false }) { Text("بستن") } },
         )
     }
-    val requestPerms = rememberPermissionRequest { tick++ }
+    if (isDefault) return
     SectionCard {
         Text(
-            if (isDefault) "✔ این برنامه، برنامه‌ی پیش‌فرض پیامک است و فیلترها روی پیامک‌های واقعی اجرا می‌شوند."
-            else "این برنامه هنوز پیش‌فرض پیامک نیست؛ تا آن موقع فیلترها روی پیامک‌های واقعی اعمال نمی‌شوند (فقط آزمایش در شبیه‌ساز ممکن است).",
+            "این برنامه هنوز پیش‌فرض پیامک نیست؛ تا آن موقع فیلترها روی پیامک‌های واقعی اعمال نمی‌شوند (فقط آزمایش در شبیه‌ساز ممکن است).",
             style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!isDefault) {
+            run {
                 Button(onClick = {
                     // ۱) پنجره‌ی سیستمی درخواست نقش پیش‌فرض پیامک
                     val roleIntent = DefaultSms.requestIntent(ctx)
@@ -213,7 +212,6 @@ fun DefaultSmsCard() {
                     }
                 }) { Text("انتخاب به‌عنوان پیش‌فرض") }
             }
-            OutlinedButton(onClick = { requestPerms(APP_PERMISSIONS) }) { Text("مجوزها") }
         }
     }
 }
