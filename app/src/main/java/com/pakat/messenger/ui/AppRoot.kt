@@ -55,7 +55,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -168,24 +167,12 @@ fun AppRoot(
     // نتیجه‌ی کارهای گروهی (حتی اگر کاربر صفحه را ترک کرده باشد)
     BulkOutcomeToasts()
 
-    // ظاهر شیشه‌ای: محتوای پشت منوی کناری فقط تا وقتی منو باز است تار می‌شود (RenderEffect)
-    val glass = glassActive()
-    val glassBlur = androidx.compose.ui.platform.LocalDensity.current.run { 18.dp.toPx() }
-    val canBlur = LocalGlassBlur.current
-    val drawerBlur by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (glass && canBlur && drawerVisible) 1f else 0f,
-        label = "drawerBlur",
-    )
-    val contentModifier = if (glass && canBlur) {
-        Modifier.graphicsLayer {
-            val f = drawerBlur
-            renderEffect = if (f > 0.02f) androidx.compose.ui.graphics.BlurEffect(glassBlur * f, glassBlur * f, androidx.compose.ui.graphics.TileMode.Clamp) else null
-        }
-    } else Modifier
+    // منوی کناری عمداً شیشه‌ای نیست (2.7.0): سطح توپر معمولی و پرده‌ی استاندارد متریال،
+    // و محتوای پشت منو هم تار نمی‌شود. بقیه‌ی قاب‌های شیشه‌ای دست نخورده‌اند.
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        scrimColor = if (glass) androidx.compose.ui.graphics.Color.Black.copy(alpha = if (canBlur) 0.18f else 0.32f) else androidx.compose.material3.DrawerDefaults.scrimColor,
+        scrimColor = androidx.compose.material3.DrawerDefaults.scrimColor,
         // تا وقتی منو باز است لمس پرده و کشیدن برای بستن همیشه فعال است
         gesturesEnabled = showBottomBar || drawerVisible,
         drawerContent = {
@@ -193,11 +180,8 @@ fun AppRoot(
             // تا اولویتش از Back خود NavHost بالاتر باشد.
             androidx.activity.compose.BackHandler(enabled = drawerVisible) { closeDrawer() }
             ModalDrawerSheet(
-                drawerContainerColor = if (glass) {
-                    MaterialTheme.colorScheme.surface.copy(alpha = if (canBlur) 0.72f else 0.92f)
-                } else MaterialTheme.colorScheme.surface,
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
                 drawerContentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = if (glass) Modifier.glassEdge(androidx.compose.material3.DrawerDefaults.shape) else Modifier,
             ) {
                 DrawerContent(
                     currentRoute = route,
@@ -236,7 +220,6 @@ fun AppRoot(
         val bottomNav: (@Composable (Modifier) -> Unit)? = if (showBottomBar) pillNav else null
         androidx.compose.runtime.CompositionLocalProvider(LocalBottomNav provides bottomNav) {
         Scaffold(
-            modifier = contentModifier,
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { pad ->

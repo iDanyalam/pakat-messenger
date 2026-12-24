@@ -228,6 +228,7 @@ fun MessagesScreen(
     val glass = glassActive()
     // ارتفاع سربرگ شناور (کارت‌ها + نوار پوشه‌ها) در ظاهر شیشه‌ای، تا فهرست از زیر آن شروع شود
     var headerHeightPx by remember { mutableIntStateOf(0) }
+    var topHeaderPx by remember { mutableIntStateOf(0) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     Screen(
         title = if (selecting) "${selected.size} انتخاب شده" else "پاکت",
@@ -269,7 +270,7 @@ fun MessagesScreen(
     ) { pad ->
         // فاصله‌ی پایین فهرست تا آخرین گفتگو زیر کنترل‌های شناور پنهان نماند (فهرست خودش تا لبه‌ی صفحه می‌رود)
         val listBottom = floatingBottomPadding()
-        // سربرگ: کارت‌ها، جستجو و نوار پوشه‌ها
+        // سربرگ: کارت‌ها و جستجو (در ظاهر شیشه‌ای قاب شیشه‌ای دارند)
         val header: @Composable () -> Unit = {
             BulkProgressBanner(vm)
             // کارت پیام‌های خوانده‌نشده (مثل اسکرین‌شات)
@@ -300,7 +301,11 @@ fun MessagesScreen(
                     shape = PillShape,
                 )
             }
-            // ردیف گروه‌ها + آیکن فیلتر + جستجو + منوی بیشتر (مثل اسکرین‌شات)
+        }
+        // ردیف پوشه‌ها: خود ردیف هیچ پس‌زمینه/تاری/رنگی ندارد؛ فقط چیپ‌های گرد (و دو دکمه‌ی گرد کوچک)
+        // دیده می‌شوند و در ظاهر شیشه‌ای روی فهرست شناورند.
+        val iconSurface = if (glass) Modifier.size(40.dp).glassChrome(CircleShape, edge = false) else Modifier
+        val folderRow: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // هر پوشه یک چیپ گرد جدا با فاصله؛ یک ردیف افقی قابل اسکرول
                 Row(
@@ -316,12 +321,12 @@ fun MessagesScreen(
                             onLongClick = { editFolder = key },
                         ) { selectedGroup = key }
                     }
-                    IconButton(onClick = { showAddGroup = true }) {
+                    IconButton(onClick = { showAddGroup = true }, modifier = iconSurface) {
                         Icon(Icons.Default.Add, contentDescription = "گروه جدید", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Box {
-                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "بیشتر") }
+                    IconButton(onClick = { menuOpen = true }, modifier = iconSurface) { Icon(Icons.Default.MoreVert, contentDescription = "بیشتر") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("خواندن همه‌ی پیام‌ها") }, onClick = { menuOpen = false; markAllRead() })
                         DropdownMenuItem(text = { Text("مدیریت پوشه‌ها") }, onClick = { menuOpen = false; showManageFolders = true })
@@ -397,6 +402,7 @@ fun MessagesScreen(
             // فقط فاصله‌ی بالا (نوار بالا)؛ پایین فهرست تا لبه‌ی صفحه زیر کنترل‌های شناور می‌رود
             Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) {
                 header()
+                folderRow()
                 Box(Modifier.weight(1f).fillMaxWidth()) { body(0.dp) }
             }
         } else {
@@ -409,10 +415,16 @@ fun MessagesScreen(
                 Column(
                     Modifier.fillMaxWidth()
                         .padding(top = headerTop)
-                        .onSizeChanged { headerHeightPx = it.height }
-                        .glassChrome(edge = false)
-                        .glassBottomEdge(),
-                ) { header() }
+                        .onSizeChanged { headerHeightPx = it.height },
+                ) {
+                    // کارت‌ها/جستجو (اگر باشند) قاب شیشه‌ای دارند؛ وقتی خالی‌اند هیچ قابی کشیده نمی‌شود
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .onSizeChanged { topHeaderPx = it.height }
+                            .then(if (topHeaderPx > 0) Modifier.glassChrome(edge = false).glassBottomEdge() else Modifier),
+                    ) { header() }
+                    folderRow()
+                }
             }
         }
     }

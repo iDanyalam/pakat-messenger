@@ -179,10 +179,16 @@ fun GroupChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = nul
         else -> scheme.surfaceVariant
     }
     val border = if (selected) scheme.onSurface.copy(alpha = 0.22f) else scheme.outlineVariant.copy(alpha = if (glass) 0.6f else 1f)
+    // در ظاهر شیشه‌ای ردیف پوشه‌ها هیچ پس‌زمینه‌ای ندارد و روی فهرست شناور است؛ پس هر چیپ خودش
+    // یک قرص شیشه‌ای (تاری فهرست زیرش) است تا متنش خوانا بماند. انتخاب‌شده کمی پررنگ‌تر است.
+    val surface = if (glass) {
+        Modifier.glassChrome(PillShape, edge = false)
+            .background(if (selected) scheme.onSurface.copy(alpha = 0.14f) else Color.Transparent, PillShape)
+    } else {
+        Modifier.clip(PillShape).background(bg, PillShape)
+    }
     Box(
-        Modifier
-            .clip(PillShape)
-            .background(bg, PillShape)
+        surface
             .border(1.dp, border, PillShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
