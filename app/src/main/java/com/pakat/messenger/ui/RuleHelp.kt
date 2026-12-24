@@ -136,7 +136,13 @@ fun RulePickerSheet(title: String, items: List<PickerItem>, onDismiss: () -> Uni
     val q = TextNorm.normalize(query).trim()
     val shown = items.filter { (group == null || it.group == group) && (q.isEmpty() || TextNorm.normalize(it.title + " " + it.help).contains(q)) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
+    // ظاهر شیشه‌ای: برگه‌ی پایین نیمه‌شفاف با تاری پشت پنجره (اگر سیستم پشتیبانی کند)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = glassSurface(MaterialTheme.colorScheme.surface, if (LocalGlassBlur.current) 0.84f else 0.95f),
+    ) {
+        GlassDialogWindow()
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.size(10.dp))

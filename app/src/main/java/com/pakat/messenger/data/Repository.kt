@@ -3,7 +3,11 @@ package com.pakat.messenger.data
 import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
+import com.pakat.messenger.engine.ChatFolders
+import com.pakat.messenger.engine.ChatGroups
 import com.pakat.messenger.engine.DEFAULT_PROMO_WORDS
+import com.pakat.messenger.engine.FilterMode
+import com.pakat.messenger.engine.FolderMeta
 import com.pakat.messenger.engine.DEFAULT_SHORTENERS
 import com.pakat.messenger.engine.FilterLists
 import com.pakat.messenger.engine.Presets
@@ -21,12 +25,22 @@ const val LIST_PROMO = "promo"
 const val GROUP_PREFIX = "group:"
 
 /** قالب ذخیره‌ی گروه‌های سفارشی گفتگوها در جدول list_entries: chatgroup:<نام گروه> ← الگو (شماره/کلمه). */
-const val CHAT_GROUP_PREFIX = "chatgroup:"
+const val CHAT_GROUP_PREFIX = ChatFolders.GROUP_PREFIX
 
-/** گروه‌های سفارشی گفتگوها را از فهرست‌های ذخیره‌شده استخراج می‌کند. */
+/**
+ * گروه‌های سفارشی گفتگوها را از فهرست‌های ذخیره‌شده استخراج می‌کند،
+ * به ترتیب پوشه‌ها (پوشه‌ی بالاتر در دسته‌بندی اولویت دارد).
+ */
 fun customChatGroups(entries: List<ListEntry>): Map<String, List<String>> =
-    entries.filter { it.listName.startsWith(CHAT_GROUP_PREFIX) }
-        .groupBy({ it.listName.removePrefix(CHAT_GROUP_PREFIX) }, { it.value })
+    ChatFolders.orderGroups(
+        entries.filter { it.listName.startsWith(CHAT_GROUP_PREFIX) }
+            .groupBy({ it.listName.removePrefix(CHAT_GROUP_PREFIX) }, { it.value }),
+        folderMeta(entries),
+    )
+
+/** تنظیمات نمایش پوشه‌ها (ترتیب، پنهان، نام گروه‌های داخلی). */
+fun folderMeta(entries: List<ListEntry>): FolderMeta =
+    ChatFolders.decode(entries.filter { it.listName.startsWith(ChatFolders.META_PREFIX) }.map { it.listName to it.value })
 
 private const val DB_NAME = "pakat-messenger.db"
 
@@ -105,6 +119,74 @@ class Repository(val db: AppDatabase) {
     /** حذف کامل یک فهرست (مثلاً همه‌ی الگوهای یک گروه سفارشی گفتگو). */
     suspend fun removeList(list: String) = db.lists().removeList(list)
 
+    /** ذخیره‌ی تنظیمات پوشه‌ها (ترتیب/پنهان/نام). */
+    suspend fun saveFolderMeta(meta: FolderMeta) {
+        db.withTransaction { writeFolderMeta(meta) }
+    }
+
+    /**
+     * تنظیمات پوشه‌ها را بازنویسی می‌کند؛ ارجاع به پوشه‌هایی که دیگر وجود ندارند حذف می‌شود
+     * تا یک نسخه‌ی قدیمی (مثلاً از پنجره‌ی «مدیریت پوشه‌ها» که هنوز باز است) پوشه‌ی حذف‌شده را برنگرداند.
+     */
+    private suspend fun writeFolderMeta(meta: FolderMeta) {
+        val existing = db.lists().getAll()
+            .filter { it.listName.startsWith(CHAT_GROUP_PREFIX) }
+            .map { it.listName.removePrefix(CHAT_GROUP_PREFIX) }
+            .filter { !ChatFolders.isBuiltin(it) }
+            .toSet()
+        val clean = ChatFolders.prune(meta, existing)
+        db.lists().removeListsWithPrefix(ChatFolders.META_PREFIX)
+        db.lists().addAll(ChatFolders.encode(clean).map { (l, v) -> ListEntry(listName = l, value = v) })
+    }
+
+    /**
+     * ایجاد یا ویرایش یک پوشه‌ی گفتگو.
+     * @param oldKey کلید پوشه‌ی در حال ویرایش (برای پوشه‌ی جدید `null`)؛ برای گروه داخلی همان کلید (bank و …).
+     * @param name نام جدید (برای گروه داخلی، نام نمایشی).
+     * @param patterns الگوهای فرستنده/کلمه؛ برای گروه داخلی «الگوهای اضافه».
+     */
+    suspend fun saveChatFolder(oldKey: String?, name: String, patterns: List<String>, hidden: Boolean? = null) {
+        val clean = patterns.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        db.withTransaction {
+            var meta = folderMeta(db.lists().getAll())
+            val key: String
+            if (oldKey != null && ChatFolders.isBuiltin(oldKey)) {
+                key = oldKey
+                if (oldKey != ChatGroups.ALL) {
+                    db.lists().removeList(CHAT_GROUP_PREFIX + oldKey)
+                    db.lists().addAll(clean.map { ListEntry(listName = CHAT_GROUP_PREFIX + oldKey, value = it) })
+                }
+                meta = ChatFolders.setLabel(meta, oldKey, name)
+            } else {
+                key = name.trim()
+                if (oldKey != null) db.lists().removeList(CHAT_GROUP_PREFIX + oldKey)
+                db.lists().removeList(CHAT_GROUP_PREFIX + key)
+                db.lists().addAll(clean.map { ListEntry(listName = CHAT_GROUP_PREFIX + key, value = it) })
+                if (oldKey != null) meta = ChatFolders.rename(meta, oldKey, key)
+            }
+            if (hidden != null) meta = ChatFolders.setHidden(meta, key, hidden)
+            writeFolderMeta(meta)
+        }
+    }
+
+    /**
+     * حذف دائمی یک پوشه‌ی سفارشی: همه‌ی ردیف‌های list_entries آن (الگوها، ترتیب، پنهان بودن، نام)
+     * در یک تراکنش پاک می‌شوند. گروه‌های داخلی حذف‌شدنی نیستند (فقط پنهان می‌شوند).
+     * @return تعداد ردیف‌های حذف‌شده.
+     */
+    suspend fun deleteChatFolder(name: String): Int {
+        if (ChatFolders.isBuiltin(name.trim())) return 0
+        return db.withTransaction {
+            val all = db.lists().getAll()
+            val rows = ChatFolders.rowsToDelete(all, name, { it.listName }, { it.value })
+            var n = 0
+            rows.map { it.id }.chunked(500).forEach { n += db.lists().deleteIds(it) }
+            // پاک‌سازی ارجاع‌های یتیم باقی‌مانده از نسخه‌های قبلی
+            writeFolderMeta(folderMeta(db.lists().getAll()))
+            n
+        }
+    }
+
     /** بار اول: قوانین آماده و فهرست‌های پیش‌فرض را در دیتابیس می‌ریزد تا کاربر بتواند ویرایششان کند. */
     suspend fun seedIfNeeded(context: Context) {
         val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
@@ -117,7 +199,20 @@ class Repository(val db: AppDatabase) {
         prefs.edit().putBoolean("seeded_v1", true).apply()
     }
 
-    suspend fun restorePresets() = db.rules().upsertAll(Presets.rules().map { toEntity(it) })
+    /** قوانین آماده‌ی یک حالت را (بدون دست‌زدن به قوانین کاربر) بازمی‌گرداند. */
+    suspend fun restorePresets(mode: FilterMode = FilterMode.DEFAULT) = applyFilterMode(mode)
+
+    /**
+     * رفتن به یکی از حالت‌های آماده‌ی فیلتر: قوانین آماده با نسخه‌ی این حالت جایگزین و
+     * قوانین آماده‌ای که در این حالت نیستند حذف می‌شوند. قوانین ساخته‌ی کاربر دست نمی‌خورند.
+     */
+    suspend fun applyFilterMode(mode: FilterMode) {
+        db.withTransaction {
+            val current = db.rules().getAll().mapNotNull { runCatching { RuleJson.ruleFromJson(it.json) }.getOrNull() }
+            Presets.idsToRemove(current, mode).forEach { db.rules().delete(it) }
+            db.rules().upsertAll(Presets.rulesFor(mode).map { toEntity(it) })
+        }
+    }
 
     /** بازنشانی فیلترها و فهرست‌ها به حالت پیش‌فرض (بدون دست‌زدن به قرنطینه، گزارش‌ها و تنظیمات ظاهری). */
     suspend fun resetFilters() {

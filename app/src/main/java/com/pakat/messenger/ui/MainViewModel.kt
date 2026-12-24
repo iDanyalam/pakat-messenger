@@ -15,6 +15,7 @@ import com.pakat.messenger.data.ListEntry
 import com.pakat.messenger.data.LogEntry
 import com.pakat.messenger.data.StatRow
 import com.pakat.messenger.engine.Rule
+import com.pakat.messenger.sms.BulkOps
 import com.pakat.messenger.sms.ContactBook
 import com.pakat.messenger.sms.ContactEntry
 import com.pakat.messenger.sms.Conversation
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,6 +39,8 @@ enum class Period(val title: String, val days: Int) {
     fun since(): Long = System.currentTimeMillis() - days * 24L * 3600 * 1000
 }
 
+private const val PREF_FILTER_MODE = "filter_mode"
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = Graph.repo
@@ -45,9 +49,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val rules: StateFlow<List<Rule>> = repo.rules.state(emptyList())
     val listEntries: StateFlow<List<ListEntry>> = repo.listEntries.state(emptyList())
-    val spam: StateFlow<List<BlockedMessage>> = repo.blocked("SPAM").state(emptyList())
-    val quarantine: StateFlow<List<BlockedMessage>> = repo.blocked("QUARANTINE").state(emptyList())
-    val trash: StateFlow<List<BlockedMessage>> = repo.blocked("TRASH").state(emptyList())
+    /**
+     * فهرست هر پوشه؛ در طول یک کار گروهی، آخرین فهرست ثابت می‌ماند (هر تکه باعث بارگذاری و
+     * رسم دوباره‌ی کل فهرست نمی‌شود) و در پایان کار یک بار تازه می‌شود.
+     */
+    private fun blockedFolder(folder: String) =
+        BulkOps.active.flatMapLatest { busy -> if (busy) kotlinx.coroutines.flow.emptyFlow<List<BlockedMessage>>() else repo.blocked(folder) }
+
+    val spam: StateFlow<List<BlockedMessage>> = blockedFolder("SPAM").state(emptyList())
+    val quarantine: StateFlow<List<BlockedMessage>> = blockedFolder("QUARANTINE").state(emptyList())
+    val trash: StateFlow<List<BlockedMessage>> = blockedFolder("TRASH").state(emptyList())
+
+    /** پیشرفت کار گروهی در جریان (null = کاری در جریان نیست). */
+    val bulkProgress: StateFlow<BulkOps.Progress?> = BulkOps.progress
     val recentLogs: StateFlow<List<LogEntry>> = repo.recentLogs(100).state(emptyList())
 
     val period = MutableStateFlow(Period.DAY)
@@ -143,7 +157,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             refreshRequests
                 .debounce(150)
-                .collectLatest { loadNow() }
+                .collectLatest {
+                    // در طول کار گروهی، هر درج/حذف یک سیگنال می‌فرستد؛ بارگذاری تا پایان کار عقب می‌افتد
+                    BulkOps.active.first { busy -> !busy }
+                    loadNow()
+                }
         }
     }
 
@@ -228,15 +246,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setEnabled(rule: Rule, enabled: Boolean) = viewModelScope.launch { repo.setRuleEnabled(rule, enabled) }
     fun addToList(list: String, value: String) = viewModelScope.launch { repo.addToList(list, value) }
     fun removeFromList(list: String, value: String) = viewModelScope.launch { repo.removeFromList(list, value) }
-    fun restorePresets() = viewModelScope.launch { repo.restorePresets() }
+    /** بازگردانی قوانین آماده‌ی حالت انتخاب‌شده (قوانین کاربر دست نمی‌خورند). */
+    fun restorePresets() = viewModelScope.launch { repo.restorePresets(filterMode.value) }
+
+    private val appPrefs = app.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
+
+    /** آخرین حالت آماده‌ی فیلتر که کاربر انتخاب کرده (ساده/پیشرفته/سخت‌گیرانه). */
+    val filterMode = MutableStateFlow(
+        com.pakat.messenger.engine.FilterMode.fromId(appPrefs.getString(PREF_FILTER_MODE, null))
+            ?: com.pakat.messenger.engine.FilterMode.DEFAULT,
+    )
+
+    private fun saveFilterMode(mode: com.pakat.messenger.engine.FilterMode) {
+        filterMode.value = mode
+        appPrefs.edit().putString(PREF_FILTER_MODE, mode.id).apply()
+    }
+
+    /** رفتن به یک حالت آماده: فقط قوانین آماده عوض می‌شوند و انتخاب ذخیره می‌شود. */
+    fun applyFilterMode(mode: com.pakat.messenger.engine.FilterMode, onDone: () -> Unit = {}) = viewModelScope.launch {
+        repo.applyFilterMode(mode)
+        saveFilterMode(mode)
+        onDone()
+    }
+
+    /** ایجاد یا ویرایش پوشه‌ی گفتگو. */
+    fun saveChatFolder(oldKey: String?, name: String, patterns: List<String>, hidden: Boolean? = null, onDone: () -> Unit = {}) = viewModelScope.launch {
+        repo.saveChatFolder(oldKey, name, patterns, hidden)
+        onDone()
+    }
+
+    fun deleteChatFolder(name: String) = viewModelScope.launch { repo.deleteChatFolder(name) }
+
+    fun saveFolderMeta(meta: com.pakat.messenger.engine.FolderMeta) = viewModelScope.launch { repo.saveFolderMeta(meta) }
     fun deleteBlocked(id: Long) = viewModelScope.launch { repo.db.blocked().delete(id) }
-    fun clearFolder(folder: String) = viewModelScope.launch { repo.db.blocked().clearFolder(folder) }
+
+    /** خالی کردن کل پوشه (تکه‌تکه و با نمایش پیشرفت). */
+    fun clearFolder(folder: String) = BulkOps.deleteBlocked(folder, all = true, keys = emptySet())
+
+    /** بازیابی گروهی؛ all=true یعنی همه‌ی پوشه به‌جز keys. */
+    fun restoreSelected(folder: String, all: Boolean, keys: Set<Long>) = BulkOps.restoreBlocked(getApplication(), folder, all, keys)
+
+    /** حذف گروهی؛ all=true یعنی همه‌ی پوشه به‌جز keys. */
+    fun deleteSelected(folder: String, all: Boolean, keys: Set<Long>) = BulkOps.deleteBlocked(folder, all, keys)
+
+    /** حذف چند گفتگو بیرون از رشته‌ی اصلی، با نمایش پیشرفت. */
+    fun deleteConversations(keys: Set<String>) = BulkOps.deleteConversations(getApplication(), keys)
+
+    fun cancelBulk() = BulkOps.cancel()
     fun clearLogs() = viewModelScope.launch { repo.db.logs().clear() }
 
     /** حذف کامل یک گروه سفارشی گفتگو. */
-    fun removeChatGroup(name: String) = viewModelScope.launch {
-        repo.removeList(com.pakat.messenger.data.CHAT_GROUP_PREFIX + name)
-    }
+    fun removeChatGroup(name: String) = deleteChatFolder(name)
 
     /** علامت‌زدن همه‌ی پیام‌های خوانده‌نشده به‌عنوان خوانده‌شده (نیازمند پیش‌فرض بودن برنامه‌ی پیامک). */
     fun markAllRead(onResult: (Int) -> Unit = {}) = viewModelScope.launch {
@@ -249,12 +309,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** ریست فیلترها: قوانین و فهرست‌ها به حالت پیش‌فرض برمی‌گردند. */
     fun resetFilters(onDone: () -> Unit = {}) = viewModelScope.launch {
         repo.resetFilters()
+        saveFilterMode(com.pakat.messenger.engine.FilterMode.DEFAULT)
         onDone()
     }
 
     /** ریست کامل برنامه: همه‌ی داده‌ها و تنظیمات ظاهری به حالت اولیه برمی‌گردند. */
     fun resetApp(onDone: () -> Unit = {}) = viewModelScope.launch {
         repo.resetApp()
+        saveFilterMode(com.pakat.messenger.engine.FilterMode.DEFAULT)
         UiSettings.resetAppearance()
         refresh()
         onDone()
@@ -268,9 +330,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** برگرداندن پیامک قرنطینه‌شده به صندوق ورودی (فقط وقتی برنامه پیش‌فرض SMS است). */
     fun restore(m: BlockedMessage, onResult: (Boolean) -> Unit) = viewModelScope.launch {
-        val ok = com.pakat.messenger.sms.MessageProcessor.insertIntoInbox(
-            getApplication(), m.sender, m.body, m.timestamp, m.timestamp, read = true,
-        )
+        // درج در سرویس پیامک یک فراخوانی بین‌فرآیندی است و نباید روی رشته‌ی اصلی اجرا شود
+        val ok = withContext(Dispatchers.IO) {
+            com.pakat.messenger.sms.MessageProcessor.insertIntoInbox(
+                getApplication(), m.sender, m.body, m.timestamp, m.timestamp, read = true,
+            )
+        }
         if (ok) repo.db.blocked().delete(m.id)
         refresh()
         onResult(ok)

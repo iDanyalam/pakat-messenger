@@ -1,7 +1,9 @@
 package com.pakat.messenger.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -163,15 +165,33 @@ fun RoutineAddRow(label: String, onClick: () -> Unit) {
     }
 }
 
-/** چیپ گروه پیام‌ها (مثل All / Contacts / Bank در اسکرین‌شات). */
+/** چیپ گروه پیام‌ها (مثل All / Contacts / Bank در اسکرین‌شات). نگه‌داشتن انگشت: [onLongClick] (مثلاً ویرایش پوشه). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun GroupChip(label: String, selected: Boolean, onClick: () -> Unit) {
+fun GroupChip(label: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    // هر پوشه یک چیپ گرد کاملاً جدا (نه نوار به‌هم‌چسبیده): پس‌زمینه‌ی ملایم برای همه، پررنگ‌تر برای انتخاب‌شده
+    val scheme = MaterialTheme.colorScheme
+    val glass = glassActive()
+    val bg = when {
+        selected && glass -> scheme.onSurface.copy(alpha = 0.16f)
+        selected -> scheme.surfaceContainerHighest
+        glass -> scheme.onSurface.copy(alpha = 0.06f)
+        else -> scheme.surfaceVariant
+    }
+    val border = if (selected) scheme.onSurface.copy(alpha = 0.22f) else scheme.outlineVariant.copy(alpha = if (glass) 0.6f else 1f)
+    // در ظاهر شیشه‌ای ردیف پوشه‌ها هیچ پس‌زمینه‌ای ندارد و روی فهرست شناور است؛ پس هر چیپ خودش
+    // یک قرص شیشه‌ای (تاری فهرست زیرش) است تا متنش خوانا بماند. انتخاب‌شده کمی پررنگ‌تر است.
+    val surface = if (glass) {
+        Modifier.glassChrome(PillShape, edge = false)
+            .background(if (selected) scheme.onSurface.copy(alpha = 0.14f) else Color.Transparent, PillShape)
+    } else {
+        Modifier.clip(PillShape).background(bg, PillShape)
+    }
     Box(
-        Modifier
-            .clip(PillShape)
-            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        surface
+            .border(1.dp, border, PillShape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

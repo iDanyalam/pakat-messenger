@@ -3,6 +3,7 @@ package com.pakat.messenger
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
@@ -20,7 +21,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // نوار ناوبری سیستم کاملاً شفاف: enableEdgeToEdge() پیش‌فرض در ناوبری سه‌دکمه‌ای یک پرده‌ی تیره‌ی
+        // نیمه‌شفاف پشت نوار ناوبری می‌کشد (و سیستم هم «تضمین کنتراست» اضافه می‌کند) که پایین صفحه نوار
+        // تیره می‌ساخت. محتوا تا لبه‌ی پایین کشیده می‌شود و فاصله‌ها فقط با padding (insets) رعایت می‌شوند.
+        enableEdgeToEdge(
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
+        window.isNavigationBarContrastEnforced = false
         // در چرخش صفحه دوباره به گفتگو پرش نکن؛ فقط در شروع تازه.
         if (savedInstanceState == null) {
             pendingThreadKey.value = extractThreadKey(intent)

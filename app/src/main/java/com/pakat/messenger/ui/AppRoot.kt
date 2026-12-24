@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -68,6 +68,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pakat.messenger.data.RefreshBus
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -93,7 +94,8 @@ fun AppRoot(
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
     LaunchedEffect(Unit) {
-        if (APP_PERMISSIONS.any { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) permLauncher.launch(APP_PERMISSIONS)
+        val missing = missingPermissions(ctx)
+        if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
     }
 
     // به‌روزرسانی فوری فهرست پیام‌ها با هر سیگنال (شروع مجدد برنامه، پیامک جدید، ...)
@@ -112,18 +114,71 @@ fun AppRoot(
     var confirmResetFilters by remember { mutableStateOf(false) }
     var confirmResetApp by remember { mutableStateOf(false) }
 
+    // ----- منوی کناری -----
+    // ریشه‌ی باگ «صفحه‌ی خالی با لمس منو»: باز/بسته‌شدن منو و جابه‌جایی صفحه هم‌زمان و بی‌هماهنگی اجرا می‌شدند.
+    //  • هر لمس دکمه‌ی منو یک drawerState.open() جدید راه می‌انداخت؛ لمس دوباره یا لمسی وسط انیمیشن
+    //    انیمیشن قبلی را لغو می‌کرد و منو بین «باز» و «بسته» گیر می‌کرد (پرده‌ی تیره روی صفحه، بدون منو).
+    //  • انتخاب گزینه‌ی منو هم‌زمان close() و navigate() را صدا می‌زد؛ صفحه‌ی جدید غیر اصلی است و
+    //    gesturesEnabled=false می‌شود، پس پرده‌ی منو دیگر با لمس بسته نمی‌شد و فقط Back صفحه را پاک می‌کرد.
+    //  • منو BackHandler نداشت؛ Back به‌جای بستن منو، صفحه یا خود برنامه را می‌بست.
+    // راه‌حل: یک کار (Job) واحد برای منو، نادیده گرفتن لمس تکراری، رفتن به صفحه‌ی جدید فقط پس از بسته‌شدن کامل منو،
+    // بستن قطعی منو با هر تغییر صفحه، فعال ماندن لمس پرده تا وقتی منو باز است، و بستن منو با Back.
+    val drawerOps = remember { DrawerOps() }
+
     fun openDrawer() {
-        scope.launch { drawerState.open() }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - drawerOps.lastOpenAt < 400 || drawerOps.job?.isActive == true || drawerState.isOpen) return
+        drawerOps.lastOpenAt = now
+        drawerOps.job = scope.launch { runCatching { drawerState.open() } }
     }
 
-    fun closeDrawer() {
-        scope.launch { drawerState.close() }
+    fun closeDrawer(then: (() -> Unit)? = null) {
+        // لمس دوباره‌ی گزینه یا Back وسط بسته‌شدن نادیده گرفته می‌شود تا دو بار جابه‌جا نشویم
+        if (drawerOps.closing) return
+        drawerOps.job?.cancel()
+        drawerOps.closing = true
+        drawerOps.job = scope.launch {
+            try {
+                try {
+                    drawerState.close()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // انیمیشن با کشیدن انگشت قطع شد؛ اگر خود این کار لغو نشده، ادامه بده
+                    ensureActive()
+                }
+                then?.invoke()
+            } finally {
+                drawerOps.closing = false
+            }
+        }
     }
+
+    // تغییر صفحه به هر صفحه‌ی غیر اصلی (مثلاً لمس یک گفتگو پشت پرده وسط باز شدن منو) منو را کامل می‌بندد
+    // تا منو یا پرده‌ی نیمه‌باز روی صفحه‌ی جدید نماند.
+    LaunchedEffect(route) {
+        val notClosed = drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed
+        if (route !in topRoutes && notClosed && !drawerOps.closing) {
+            drawerOps.job?.cancel()
+            drawerState.snapTo(DrawerValue.Closed)
+        }
+    }
+
+    val drawerVisible = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+
+    // نتیجه‌ی کارهای گروهی (حتی اگر کاربر صفحه را ترک کرده باشد)
+    BulkOutcomeToasts()
+
+    // منوی کناری عمداً شیشه‌ای نیست (2.7.0): سطح توپر معمولی و پرده‌ی استاندارد متریال،
+    // و محتوای پشت منو هم تار نمی‌شود. بقیه‌ی قاب‌های شیشه‌ای دست نخورده‌اند.
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = showBottomBar,
+        scrimColor = androidx.compose.material3.DrawerDefaults.scrimColor,
+        // تا وقتی منو باز است لمس پرده و کشیدن برای بستن همیشه فعال است
+        gesturesEnabled = showBottomBar || drawerVisible,
         drawerContent = {
+            // Back وقتی منو باز است فقط منو را می‌بندد. داخل drawerContent ثبت می‌شود (بعد از NavHost)
+            // تا اولویتش از Back خود NavHost بالاتر باشد.
+            androidx.activity.compose.BackHandler(enabled = drawerVisible) { closeDrawer() }
             ModalDrawerSheet(
                 drawerContainerColor = MaterialTheme.colorScheme.surface,
                 drawerContentColor = MaterialTheme.colorScheme.onSurface,
@@ -133,8 +188,14 @@ fun AppRoot(
                     versionName = versionName,
                     quarantineCount = quarantine.size,
                     onNavigate = { target ->
-                        closeDrawer()
-                        if (target in topRoutes) goTab(nav, target) else nav.navigate(target)
+                        // اول منو کامل بسته می‌شود، بعد صفحه عوض می‌شود (نه هم‌زمان)
+                        closeDrawer {
+                            when {
+                                target == route -> Unit
+                                target in topRoutes -> goTab(nav, target)
+                                else -> nav.navigate(target) { launchSingleTop = true }
+                            }
+                        }
                     },
                     onResetFilters = {
                         closeDrawer()
@@ -148,18 +209,19 @@ fun AppRoot(
             }
         },
     ) {
+        // ریشه‌ی «نوار سیاه پایین صفحه»: قرص ناوبری قبلاً در bottomBar همین Scaffold بود. Scaffold برای
+        // bottomBar یک ردیف تمام‌عرض (ارتفاع قرص + نوار ناوبری سیستم) رزرو می‌کرد و NavHost را بالای آن
+        // تمام می‌کرد؛ آن ردیف خالی رنگ containerColor (پس‌زمینه‌ی سیاه تم تیره) را نشان می‌داد و فهرست
+        // هرگز زیر قرص نمی‌رفت. حالا bottomBar نداریم: قرص و دکمه‌ی پیام جدید شناورند و خود صفحه
+        // (Screen) آن‌ها را روی محتوای تمام‌صفحه می‌کشد؛ نوار ناوبری سیستم شفاف است و فقط padding می‌گیرد.
+        val pillNav: @Composable (Modifier) -> Unit = { m ->
+            BottomPillNav(m, selectedRoute = route, unread = unreadTotal, onSelect = { goTab(nav, it) })
+        }
+        val bottomNav: (@Composable (Modifier) -> Unit)? = if (showBottomBar) pillNav else null
+        androidx.compose.runtime.CompositionLocalProvider(LocalBottomNav provides bottomNav) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (showBottomBar) {
-                    BottomPillNav(
-                        selectedRoute = route,
-                        unread = unreadTotal,
-                        onSelect = { goTab(nav, it) },
-                    )
-                }
-            },
         ) { pad ->
             NavHost(nav, startDestination = "conversations", modifier = Modifier.padding(pad).consumeWindowInsets(pad)) {
                 composable("conversations") {
@@ -168,8 +230,6 @@ fun AppRoot(
                         onOpen = { nav.navigate("thread/" + Uri.encode(it)) },
                         onOpenFilters = { nav.navigate("filters") },
                         onOpenDrawer = { openDrawer() },
-                        onOpenSettings = { nav.navigate("settings") },
-                        onOpenQuarantine = { nav.navigate("quarantine") },
                     )
                 }
                 composable("contacts") {
@@ -214,6 +274,7 @@ fun AppRoot(
                 composable("dashboard") { DashboardScreen(vm, onBack = { nav.popBackStack() }) }
             }
         }
+        }
     }
 
     if (confirmResetFilters) {
@@ -252,6 +313,13 @@ fun AppRoot(
             dismissButton = { TextButton(onClick = { confirmResetApp = false }) { Text("انصراف") } },
         )
     }
+}
+
+/** وضعیت غیرقابل‌مشاهده‌ی منوی کناری: کار در حال اجرا و زمان آخرین لمس (بدون recomposition). */
+private class DrawerOps {
+    var job: kotlinx.coroutines.Job? = null
+    var lastOpenAt: Long = 0L
+    var closing: Boolean = false
 }
 
 private fun goTab(nav: NavHostController, route: String) {
@@ -420,34 +488,35 @@ private fun DrawerItem(
     }
 }
 
-/** نوار پایین شناور و قرصی‌شکل (Conversations / Contacts در اسکرین‌شات). */
+/**
+ * قرص ناوبری شناور (گفتگوها / مخاطبین): جمع‌وجور، هم‌قد دکمه‌ی پیام جدید، شیشه‌ای در ظاهر شیشه‌ای.
+ * جای آن (گوشه‌ی پایین-راست) را [Screen] تعیین می‌کند.
+ */
 @Composable
-private fun BottomPillNav(selectedRoute: String?, unread: Int, onSelect: (String) -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
-        contentAlignment = Alignment.Center,
+private fun BottomPillNav(modifier: Modifier, selectedRoute: String?, unread: Int, onSelect: (String) -> Unit) {
+    Row(
+        modifier
+            .height(FloatingControlHeight)
+            .floatingSurface(PillShape)
+            .padding(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Surface(shape = PillShape, color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 3.dp) {
-            Row(
-                Modifier.padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                PillNavItem("گفتگوها", ChatIcon, selected = selectedRoute == "conversations", badge = unread) { onSelect("conversations") }
-                PillNavItem("مخاطبین", Icons.Default.Person, selected = selectedRoute == "contacts") { onSelect("contacts") }
-            }
-        }
+        PillNavItem("گفتگوها", ChatIcon, selected = selectedRoute == null || selectedRoute == "conversations", badge = unread) { onSelect("conversations") }
+        PillNavItem("مخاطبین", Icons.Default.Person, selected = selectedRoute == "contacts") { onSelect("contacts") }
     }
 }
 
 @Composable
 private fun PillNavItem(label: String, icon: ImageVector, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+    val selBg = if (glassActive()) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh
     Row(
         Modifier
+            .fillMaxHeight()
             .clip(PillShape)
-            .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+            .background(if (selected) selBg else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(

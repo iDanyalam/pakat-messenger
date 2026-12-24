@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -67,6 +69,11 @@ fun appVersionName(ctx: Context): String = try {
     "1.0.0"
 }
 
+/**
+ * قالب صفحه‌ها (نوار بالا + محتوا).
+ * @param glassOverlay صفحه محتوای خودش را زیر نوار بالا می‌برد و با [glassSource] منبع تاری را مشخص می‌کند
+ * (فقط در ظاهر شیشه‌ای؛ در حالت عادی بی‌اثر است).
+ */
 @Composable
 fun Screen(
     title: String,
@@ -75,36 +82,71 @@ fun Screen(
     actions: @Composable RowScope.() -> Unit = {},
     fab: @Composable () -> Unit = {},
     centerTitle: Boolean = false,
+    glassOverlay: Boolean = false,
+    bottomNav: Boolean = false,
+    bottomAction: (@Composable (Modifier) -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            val titleC: @Composable () -> Unit = {
-                Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    val glass = glassActive()
+    // کنترل‌های شناور پایین: قرص ناوبری در «راست» واقعی صفحه و دکمه‌ی کنش (پیام جدید) در «چپ» واقعی،
+    // هم‌قد و هم‌تراز. از AbsoluteAlignment استفاده می‌شود چون در چیدمان راست‌به‌چپ End یعنی چپ.
+    // هیچ نوار/پس‌زمینه‌ای پشت آن‌ها نیست؛ محتوا تا لبه‌ی پایین صفحه زیرشان اسکرول می‌شود.
+    val navBar = if (bottomNav) LocalBottomNav.current else null
+    val floating: @Composable () -> Unit = {
+        if (navBar != null || bottomAction != null) {
+            Box(Modifier.fillMaxSize().navigationBarsPadding().padding(FloatingControlMargin)) {
+                navBar?.invoke(Modifier.align(androidx.compose.ui.AbsoluteAlignment.BottomRight))
+                bottomAction?.invoke(Modifier.align(androidx.compose.ui.AbsoluteAlignment.BottomLeft))
             }
-            val navC: @Composable () -> Unit = {
-                if (onBack != null) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت") }
-                } else if (onMenu != null) {
-                    IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, contentDescription = "منوی کناری") }
+        }
+    }
+    val hazeState = remember { dev.chrisbanes.haze.HazeState() }
+    val scaffold: @Composable () -> Unit = {
+        Scaffold(
+            containerColor = if (glass) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
+            topBar = {
+                val titleC: @Composable () -> Unit = {
+                    Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
+                val navC: @Composable () -> Unit = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت") }
+                    } else if (onMenu != null) {
+                        IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, contentDescription = "منوی کناری") }
+                    }
+                }
+                val colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (glass) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                    actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+                )
+                val barModifier = if (glass) Modifier.glassChrome(edge = false).glassBottomEdge() else Modifier
+                if (centerTitle) {
+                    androidx.compose.material3.CenterAlignedTopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors, modifier = barModifier)
+                } else {
+                    TopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors, modifier = barModifier)
+                }
+            },
+            floatingActionButton = fab,
+            content = content,
+        )
+    }
+    if (!glass) {
+        Box(Modifier.fillMaxSize()) {
+            scaffold()
+            floating()
+        }
+    } else {
+        // پس‌زمینه‌ی گرادیان پشت کل صفحه؛ اگر صفحه محتوایش را زیر نوار ببرد، همان محتوا تار دیده می‌شود.
+        // کنترل‌های شناور هم داخل همین Provider هستند تا با همان HazeState فهرست زیرشان را تار کنند.
+        androidx.compose.runtime.CompositionLocalProvider(LocalHaze provides if (glassOverlay) hazeState else null) {
+            Box(Modifier.fillMaxSize().glassBackdrop()) {
+                scaffold()
+                floating()
             }
-            val colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onBackground,
-                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
-                actionIconContentColor = MaterialTheme.colorScheme.onBackground,
-            )
-            if (centerTitle) {
-                androidx.compose.material3.CenterAlignedTopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors)
-            } else {
-                TopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors)
-            }
-        },
-        floatingActionButton = fab,
-        content = content,
-    )
+        }
+    }
 }
 
 @Composable
@@ -126,9 +168,9 @@ fun OptionDropdown(label: String, options: List<Pair<String, String>>, selected:
 @Composable
 fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().glassEdge(CardShape),
         shape = CardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = glassSurface(MaterialTheme.colorScheme.surfaceVariant, 0.88f)),
     ) { Column(Modifier.padding(14.dp)) { content() } }
 }
 
@@ -140,7 +182,7 @@ val APP_PERMISSIONS = arrayOf(
     Manifest.permission.POST_NOTIFICATIONS,
 )
 
-/** کارت وضعیت «برنامه‌ی پیش‌فرض پیامک» + دکمه‌ی درخواست نقش و مجوزها. */
+/** کارت «برنامه‌ی پیش‌فرض پیامک» با دکمه‌ی درخواست نقش؛ وقتی برنامه پیش‌فرض است چیزی نشان نمی‌دهد. */
 @Composable
 fun DefaultSmsCard() {
     val ctx = LocalContext.current
@@ -155,7 +197,7 @@ fun DefaultSmsCard() {
         if (!isDefault && it.resultCode != Activity.RESULT_OK) showRestricted = true
     }
     if (showRestricted) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showRestricted = false },
             title = { Text("اجازه‌ی تنظیمات محدودشده") },
             text = {
@@ -171,16 +213,15 @@ fun DefaultSmsCard() {
             dismissButton = { TextButton(onClick = { showRestricted = false }) { Text("بستن") } },
         )
     }
-    val requestPerms = rememberPermissionRequest { tick++ }
+    if (isDefault) return
     SectionCard {
         Text(
-            if (isDefault) "✔ این برنامه، برنامه‌ی پیش‌فرض پیامک است و فیلترها روی پیامک‌های واقعی اجرا می‌شوند."
-            else "این برنامه هنوز پیش‌فرض پیامک نیست؛ تا آن موقع فیلترها روی پیامک‌های واقعی اعمال نمی‌شوند (فقط آزمایش در شبیه‌ساز ممکن است).",
+            "این برنامه هنوز پیش‌فرض پیامک نیست؛ تا آن موقع فیلترها روی پیامک‌های واقعی اعمال نمی‌شوند (فقط آزمایش در شبیه‌ساز ممکن است).",
             style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!isDefault) {
+            run {
                 Button(onClick = {
                     // ۱) پنجره‌ی سیستمی درخواست نقش پیش‌فرض پیامک
                     val roleIntent = DefaultSms.requestIntent(ctx)
@@ -213,7 +254,6 @@ fun DefaultSmsCard() {
                     }
                 }) { Text("انتخاب به‌عنوان پیش‌فرض") }
             }
-            OutlinedButton(onClick = { requestPerms(APP_PERMISSIONS) }) { Text("مجوزها") }
         }
     }
 }

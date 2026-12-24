@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
@@ -36,6 +35,8 @@ import com.pakat.messenger.data.FOLDER_QUARANTINE
 import com.pakat.messenger.data.FOLDER_SPAM
 import com.pakat.messenger.data.FOLDER_TRASH
 import com.pakat.messenger.data.LIST_WHITE
+import com.pakat.messenger.engine.Bulk
+import com.pakat.messenger.engine.BulkSelection
 import com.pakat.messenger.engine.Jalali
 
 @Composable
@@ -47,55 +48,75 @@ fun QuarantineScreen(vm: MainViewModel, onBack: () -> Unit) {
     val folders = listOf(Triple("قرنطینه", q, FOLDER_QUARANTINE), Triple("هرزنامه", s, FOLDER_SPAM), Triple("سطل حذف", t, FOLDER_TRASH))
     val (_, current, folder) = folders[tab]
     var confirmClear by remember { mutableStateOf(false) }
-    // انتخاب تکی/گروهی (نگه‌داشتن انگشت روی پیام)
-    var selected by remember(tab) { mutableStateOf<Set<Long>>(emptySet()) }
-    val selecting = selected.isNotEmpty()
-    val ctx = LocalContext.current
-    androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet() }
+    var confirmDelete by remember { mutableStateOf(false) }
+    // انتخاب تکی/گروهی (نگه‌داشتن انگشت روی پیام). «انتخاب همه» فقط یک پرچم است و شناسه‌ها
+    // هنگام اجرا از پایگاه‌داده خوانده می‌شوند؛ فقط استثناها در حافظه نگه داشته می‌شوند.
+    var selection by remember(tab) { mutableStateOf(BulkSelection.none<Long>()) }
+    val selectedCount = selection.count(current.size)
+    val selecting = selection.all || selection.keys.isNotEmpty()
+    val bulk by vm.bulkProgress.collectAsState()
+    val busy = bulk != null
+    androidx.activity.compose.BackHandler(enabled = selecting) { selection = BulkSelection.none() }
 
     Screen(
-        if (selecting) "${selected.size} انتخاب شده" else "قرنطینه و هرزنامه",
-        onBack = if (selecting) ({ selected = emptySet() }) else onBack,
+        if (selecting) "${Bulk.faDigits(selectedCount)} انتخاب شده" else "قرنطینه و هرزنامه",
+        onBack = if (selecting) ({ selection = BulkSelection.none() }) else onBack,
         actions = {
             if (selecting) {
                 TextButton(onClick = {
-                    val all = current.map { it.id }.toSet()
-                    selected = if (selected.containsAll(all)) emptySet() else all
+                    selection = if (selection.all && selection.keys.isEmpty()) BulkSelection.none() else BulkSelection.everything()
                 }) { Text("همه") }
-                TextButton(onClick = {
-                    val items = current.filter { it.id in selected }
-                    selected = emptySet()
-                    items.forEach { m -> vm.restore(m) {} }
-                    toast(ctx, "${items.size} پیام بازیابی شد")
+                TextButton(enabled = !busy && selectedCount > 0, onClick = {
+                    val sel = selection
+                    selection = BulkSelection.none()
+                    vm.restoreSelected(folder, sel.all, sel.keys)
                 }) { Text("بازیابی") }
-                TextButton(onClick = {
-                    selected.forEach { vm.deleteBlocked(it) }
-                    toast(ctx, "${selected.size} پیام حذف شد")
-                    selected = emptySet()
-                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                TextButton(enabled = !busy && selectedCount > 0, onClick = { confirmDelete = true }) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
             } else {
-                TextButton(onClick = { confirmClear = true }) { Text("خالی کردن") }
+                TextButton(enabled = !busy && current.isNotEmpty(), onClick = { confirmClear = true }) { Text("خالی کردن") }
             }
         },
     ) { pad ->
         Column(Modifier.padding(pad)) {
-            TabRow(selectedTabIndex = tab) {
+            TabRow(selectedTabIndex = tab, containerColor = if (glassActive()) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface) {
                 folders.forEachIndexed { i, f ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text("${f.first} (${f.second.size})") })
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text("${f.first} (${Bulk.faDigits(f.second.size)})") })
                 }
             }
+            BulkProgressBanner(vm)
             LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current.isEmpty()) item { Text("این پوشه خالی است.") }
                 items(current, key = { it.id }) { m ->
+                    val isSel = selecting && selection.isSelected(m.id)
                     BlockedRow(
                         m, vm,
-                        selected = m.id in selected,
+                        selected = isSel,
                         selecting = selecting,
-                        onToggle = { selected = if (m.id in selected) selected - m.id else selected + m.id },
+                        onToggle = {
+                            selection = if (!selecting) BulkSelection.none<Long>().toggle(m.id) else selection.toggle(m.id)
+                        },
                     )
                 }
             }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("حذف ${Bulk.faDigits(selectedCount)} پیام؟") },
+            text = { Text("پیام‌های انتخاب‌شده برای همیشه حذف می‌شوند.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val sel = selection
+                    confirmDelete = false
+                    selection = BulkSelection.none()
+                    vm.deleteSelected(folder, sel.all, sel.keys)
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("انصراف") } },
+        )
     }
     if (confirmClear) {
         AlertDialog(

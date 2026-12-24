@@ -26,6 +26,15 @@ android {
     }
 
     signingConfigs {
+        // امضای ثابت نسخه‌ی debug: همه‌ی APKهای debug (محلی و CI) با همین کلید امضا می‌شوند تا نسخه‌ی جدید
+        // روی نسخه‌ی قبلی نصب (به‌روزرسانی) شود. این کلید فقط برای debug است و رمز نیست (رمزها همان
+        // مقدار استاندارد "android" هستند). امضای release جداست و دست نخورده.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystoreProps.containsKey("storeFile")) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
@@ -39,6 +48,7 @@ android {
 
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
@@ -81,6 +91,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    // ظاهر شیشه‌ای: تاری پس‌زمینه‌ی قاب‌ها (RenderEffect، اندروید ۱۲+). نسخه‌ی ۱.۱.x با Compose 1.7 و Kotlin 2.0 سازگار است.
+    implementation("dev.chrisbanes.haze:haze:1.1.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.room:room-runtime:2.6.1")

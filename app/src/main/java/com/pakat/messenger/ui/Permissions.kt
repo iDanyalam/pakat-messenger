@@ -10,7 +10,22 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
+import android.os.Build
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.pakat.messenger.data.RefreshBus
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,4 +100,47 @@ fun rememberPermissionRequest(onResult: () -> Unit = {}): (Array<String>) -> Uni
         if (missing.isEmpty()) onResult() else launcher.launch(missing.toTypedArray())
     }
     return request
+}
+
+/**
+ * مجوزهایی که برنامه روی این نسخه‌ی اندروید واقعاً لازم دارد.
+ * مجوز اعلان فقط از اندروید ۱۳ وجود دارد و روی نسخه‌های قبلی همیشه «رد» گزارش می‌شود.
+ */
+fun requiredPermissions(): Array<String> =
+    APP_PERMISSIONS.filter { it != Manifest.permission.POST_NOTIFICATIONS || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU }
+        .toTypedArray()
+
+fun missingPermissions(ctx: Context): List<String> =
+    requiredPermissions().filter { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+/**
+ * کارت هشدار فشرده که فقط وقتی مجوزی گرفته شده باشد (مثلاً کاربر بعداً از تنظیمات گوشی برداشته) دیده می‌شود.
+ * دکمه‌اش همان مجوزهای گم‌شده را درخواست می‌کند و اگر اندروید دیگر اجازه‌ی درخواست ندهد، راهنمای رفتن به تنظیمات برنامه باز می‌شود.
+ * وقتی همه‌ی مجوزها داده شده‌اند هیچ چیزی نمایش داده نمی‌شود.
+ */
+@Composable
+fun MissingPermissionsCard(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    // با هر بار برگشتن به برنامه (onResume ← RefreshBus) دوباره بررسی می‌شود
+    val busTick by RefreshBus.tick.collectAsState()
+    var tick by remember { mutableIntStateOf(0) }
+    val request = rememberPermissionRequest { tick++ }
+    val missing = remember(busTick, tick) { missingPermissions(ctx) }
+    if (missing.isEmpty()) return
+    val names = missing.map(::permissionLabel).distinct().joinToString("، ")
+    androidx.compose.foundation.layout.Box(modifier) {
+        SectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "مجوز $names داده نشده؛ بدون آن بخشی از برنامه کار نمی‌کند.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { request(missing.toTypedArray()) }) { Text("اعطای مجوز") }
+            }
+        }
+    }
 }

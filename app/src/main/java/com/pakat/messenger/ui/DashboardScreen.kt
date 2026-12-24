@@ -48,6 +48,8 @@ fun DashboardScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // بخش مجوزها حذف شد؛ فقط اگر مجوزی گم شده باشد یا برنامه پیش‌فرض نباشد کارت هشدار دیده می‌شود
+            item { MissingPermissionsCard() }
             item { DefaultSmsCard() }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

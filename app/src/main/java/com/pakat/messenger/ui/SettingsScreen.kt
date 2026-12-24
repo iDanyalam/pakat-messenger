@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -75,6 +74,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
 
     Screen("تنظیمات", onBack = onBack) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // فقط وقتی مجوزی گرفته شده باشد دیده می‌شود
+            item { MissingPermissionsCard() }
             // ---------- تنظیمات ظاهری: فونت، اندازه‌ی فونت، حالت تیره/روشن/خودکار ----------
             item {
                 SectionCard {
@@ -125,6 +126,22 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth().clickable { UiSettings.setGlass(!UiSettings.glass) },
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("ظاهر شیشه‌ای", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "نوار بالا، نوار پوشه‌ها، نوار نوشتن پیام، منوی کناری و پنجره‌ها شیشه‌ای و مات می‌شوند؛ " +
+                                    "پیام‌ها و فهرست‌ها برای خوانایی تار نمی‌شوند. در حالت صرفه‌جویی باتری فقط رنگ نیمه‌شفاف (بدون تاری) استفاده می‌شود. (آزمایشی)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.material3.Switch(checked = UiSettings.glass, onCheckedChange = { UiSettings.setGlass(it) })
+                    }
                     Spacer(Modifier.height(6.dp))
                     TextButton(onClick = { UiSettings.resetAppearance() }) { Text("بازگردانی ظاهر به پیش‌فرض") }
                 }
@@ -300,7 +317,7 @@ internal fun ScanInboxCard(vm: MainViewModel) {
         }
     }
     if (confirm) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("اسکن همه‌ی پیام‌ها؟") },
             text = { Text("پیام‌هایی که فیلترها کنار می‌گذارند از صندوق ورودی برداشته و به قرنطینه/هرزنامه/سطل منتقل می‌شوند و از همان‌جا قابل بازگردانی‌اند. ممکن است چند دقیقه طول بکشد.") },
@@ -315,6 +332,7 @@ internal fun ScanInboxCard(vm: MainViewModel) {
 @Composable
 fun ListsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val entries by vm.listEntries.collectAsState()
+    var showFolders by remember { mutableStateOf(false) }
     Screen("فهرست‌ها", onBack = onBack) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -329,6 +347,19 @@ fun ListsScreen(vm: MainViewModel, onBack: () -> Unit) {
             item { ListSection("دامنه‌های کوتاه‌کننده‌ی لینک", "مثلاً bit.ly", LIST_SHORT, entries, vm, "برای شرط «لینک کوتاه‌شده»") }
             item { ListSection("کلمات تبلیغاتی", "عبارت تبلیغاتی", LIST_PROMO, entries, vm, "برای شرط «شامل کلمات تبلیغاتی» و گروه تبلیغات") }
             item { GroupsSection(entries, vm) }
+            item {
+                SectionCard {
+                    Text("پوشه‌های گفتگو", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "نام، الگوها، ترتیب و نمایش پوشه‌های صفحه‌ی گفتگوها (مخاطبین، بانک، … و پوشه‌های خودتان).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Gap()
+                    OutlinedButton(onClick = { showFolders = true }) { Text("مدیریت پوشه‌ها") }
+                }
+            }
         }
     }
+    if (showFolders) FolderManagerDialog(vm = vm, entries = entries, onDismiss = { showFolders = false })
 }
