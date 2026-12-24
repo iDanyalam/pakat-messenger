@@ -894,7 +894,6 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                 )
             }
         }
-        }
     }
 }
 
