@@ -2,6 +2,7 @@
 
 package com.pakat.messenger.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,10 +20,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -126,8 +125,25 @@ fun FolderEditDialog(
                         TextButton(onClick = { confirmDelete = true }) {
                             Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                             Spacer(Modifier.width(6.dp))
-                            Text("حذف پوشه", color = MaterialTheme.colorScheme.error)
+                            Text("حذف دائمی پوشه", color = MaterialTheme.colorScheme.error)
                         }
+                    }
+                    if (editKey != null && builtin) {
+                        // گروه‌های داخلی حذف‌شدنی نیستند؛ فقط پنهان می‌شوند
+                        Spacer(Modifier.height(4.dp))
+                        val hiddenNow = editKey in meta.hidden
+                        TextButton(onClick = {
+                            vm.saveFolderMeta(ChatFolders.setHidden(meta, editKey, !hiddenNow))
+                            toast(ctx, if (hiddenNow) "پوشه دوباره نمایش داده می‌شود" else "پوشه پنهان شد")
+                            onDismiss()
+                        }) {
+                            Text(if (hiddenNow) "نمایش دوباره" else "پنهان کردن")
+                        }
+                        Text(
+                            "پوشه‌های داخلی برنامه حذف‌شدنی نیستند؛ می‌توانید پنهانشان کنید و هر وقت خواستید دوباره نمایش دهید.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -156,8 +172,8 @@ fun FolderEditDialog(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            title = { Text("حذف پوشه‌ی «$editKey»؟") },
-            text = { Text("فقط خود پوشه و الگوهایش حذف می‌شود؛ پیام‌ها دست نمی‌خورند و در «همه» دیده می‌شوند.") },
+            title = { Text("حذف دائمی پوشه‌ی «$editKey»؟") },
+            text = { Text(FOLDER_DELETE_NOTE) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -171,6 +187,10 @@ fun FolderEditDialog(
     }
 }
 
+private const val FOLDER_DELETE_NOTE =
+    "پوشه، الگوها، ترتیب و تنظیماتش برای همیشه پاک می‌شوند و بعد از بستن برنامه هم برنمی‌گردند. " +
+        "پیام‌ها دست نمی‌خورند و گفتگوها دوباره در گروه معمول خود (بانک، تبلیغات، … یا «همه») دیده می‌شوند."
+
 /** مدیریت همه‌ی پوشه‌ها: ترتیب (بالا/پایین)، نمایش/پنهان، ویرایش و افزودن. */
 @Composable
 fun FolderManagerDialog(vm: MainViewModel, entries: List<ListEntry>, onDismiss: () -> Unit) {
@@ -178,16 +198,23 @@ fun FolderManagerDialog(vm: MainViewModel, entries: List<ListEntry>, onDismiss: 
     val customNames = remember(groups) { groups.keys.filter { !ChatFolders.isBuiltin(it) } }
     // نسخه‌ی محلی تا لمس‌های پشت‌سرهم روی فلش‌ها گم نشوند؛ با هر تغییر ذخیره‌شده همگام می‌شود
     var meta by remember { mutableStateOf(folderMeta(entries)) }
-    LaunchedEffect(entries) { meta = folderMeta(entries) }
+    var deleted by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(entries) {
+        meta = folderMeta(entries)
+        // وقتی حذف در پایگاه‌داده ثبت شد، دیگر لازم نیست جداگانه پنهانش کنیم
+        deleted = deleted.filter { it in customNames }.toSet()
+    }
     var editKey by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var deleteKey by remember { mutableStateOf<String?>(null) }
 
     fun update(m: com.pakat.messenger.engine.FolderMeta) {
         meta = m
         vm.saveFolderMeta(m)
     }
 
-    val keys = ChatFolders.orderedKeys(customNames, meta)
+    val liveNames = customNames.filter { it !in deleted }
+    val keys = ChatFolders.orderedKeys(liveNames, meta)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -195,7 +222,8 @@ fun FolderManagerDialog(vm: MainViewModel, entries: List<ListEntry>, onDismiss: 
         text = {
             Column {
                 Text(
-                    "ترتیب را با فلش‌ها عوض کنید؛ در دسته‌بندی، پوشه‌ی سفارشی بالاتر اولویت دارد. با کلید، پوشه را پنهان یا نمایان کنید.",
+                    "برای ویرایش روی نام پوشه بزنید. ترتیب را با فلش‌ها عوض کنید؛ در دسته‌بندی، پوشه‌ی سفارشی بالاتر اولویت دارد. " +
+                        "با کلید، پوشه را پنهان یا نمایان کنید. پوشه‌های خودتان را با سطل زباله برای همیشه حذف کنید؛ پوشه‌های داخلی فقط پنهان می‌شوند.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -204,7 +232,7 @@ fun FolderManagerDialog(vm: MainViewModel, entries: List<ListEntry>, onDismiss: 
                     itemsIndexed(keys, key = { _, k -> k }) { i, k ->
                         val isAll = k == ChatGroups.ALL
                         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f).clickable { editKey = k }) {
                                 Text(
                                     ChatFolders.label(k, meta),
                                     style = MaterialTheme.typography.bodyLarge,
@@ -215,7 +243,7 @@ fun FolderManagerDialog(vm: MainViewModel, entries: List<ListEntry>, onDismiss: 
                                 Text(
                                     when {
                                         isAll -> "همیشه نمایش داده می‌شود"
-                                        ChatFolders.isBuiltin(k) -> "پوشه‌ی داخلی"
+                                        ChatFolders.isBuiltin(k) -> "داخلی • فقط پنهان‌شدنی"
                                         else -> "${groups[k].orEmpty().size} الگو"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
@@ -223,17 +251,21 @@ fun FolderManagerDialog(vm: MainViewModel, entries: List<ListEntry>, onDismiss: 
                                 )
                             }
                             IconButton(
-                                onClick = { update(ChatFolders.move(customNames, meta, k, -1)) },
+                                onClick = { update(ChatFolders.move(liveNames, meta, k, -1)) },
                                 enabled = !isAll && i > 1,
                                 modifier = Modifier.size(36.dp),
                             ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "بالاتر") }
                             IconButton(
-                                onClick = { update(ChatFolders.move(customNames, meta, k, 1)) },
+                                onClick = { update(ChatFolders.move(liveNames, meta, k, 1)) },
                                 enabled = !isAll && i < keys.lastIndex,
                                 modifier = Modifier.size(36.dp),
                             ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "پایین‌تر") }
-                            IconButton(onClick = { editKey = k }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Default.Edit, contentDescription = "ویرایش")
+                            if (ChatFolders.isBuiltin(k)) {
+                                Spacer(Modifier.size(36.dp))
+                            } else {
+                                IconButton(onClick = { deleteKey = k }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Delete, contentDescription = "حذف دائمی", tint = MaterialTheme.colorScheme.error)
+                                }
                             }
                             Switch(
                                 checked = isAll || k !in meta.hidden,
@@ -258,7 +290,27 @@ fun FolderManagerDialog(vm: MainViewModel, entries: List<ListEntry>, onDismiss: 
     )
 
     editKey?.let { k ->
-        FolderEditDialog(vm = vm, editKey = k, entries = entries, onDismiss = { editKey = null })
+        FolderEditDialog(
+            vm = vm, editKey = k, entries = entries, onDismiss = { editKey = null },
+            onDeleted = { deleted = deleted + k; meta = ChatFolders.remove(meta, k) },
+        )
+    }
+    deleteKey?.let { k ->
+        AlertDialog(
+            onDismissRequest = { deleteKey = null },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            title = { Text("حذف دائمی پوشه‌ی «$k»؟") },
+            text = { Text(FOLDER_DELETE_NOTE) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteKey = null
+                    deleted = deleted + k
+                    meta = ChatFolders.remove(meta, k)
+                    vm.deleteChatFolder(k)
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteKey = null }) { Text("انصراف") } },
+        )
     }
     if (creating) {
         FolderEditDialog(vm = vm, editKey = null, entries = entries, onDismiss = { creating = false })

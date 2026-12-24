@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -127,6 +126,22 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onSim: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth().clickable { UiSettings.setGlass(!UiSettings.glass) },
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("ظاهر شیشه‌ای", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "نوار بالا، نوار پوشه‌ها، نوار نوشتن پیام، منوی کناری و پنجره‌ها شیشه‌ای و مات می‌شوند؛ " +
+                                    "پیام‌ها و فهرست‌ها برای خوانایی تار نمی‌شوند. در حالت صرفه‌جویی باتری فقط رنگ نیمه‌شفاف (بدون تاری) استفاده می‌شود. (آزمایشی)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.material3.Switch(checked = UiSettings.glass, onCheckedChange = { UiSettings.setGlass(it) })
+                    }
                     Spacer(Modifier.height(6.dp))
                     TextButton(onClick = { UiSettings.resetAppearance() }) { Text("بازگردانی ظاهر به پیش‌فرض") }
                 }
@@ -302,7 +317,7 @@ internal fun ScanInboxCard(vm: MainViewModel) {
         }
     }
     if (confirm) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("اسکن همه‌ی پیام‌ها؟") },
             text = { Text("پیام‌هایی که فیلترها کنار می‌گذارند از صندوق ورودی برداشته و به قرنطینه/هرزنامه/سطل منتقل می‌شوند و از همان‌جا قابل بازگردانی‌اند. ممکن است چند دقیقه طول بکشد.") },

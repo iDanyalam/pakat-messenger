@@ -107,3 +107,84 @@ class ChatFoldersTest {
         assertEquals("ب", ChatGroups.classify("+989121234567", "سفارش شما ثبت شد", false, ChatFolders.orderGroups(groups, meta)))
     }
 }
+
+class ChatFolderDeleteTest {
+    private data class Row(val list: String, val value: String)
+
+    @Test fun deleteRemovesEveryRowOfTheFolder() {
+        val meta = FolderMeta(order = listOf("bank", "فروشگاه", "کار"), hidden = setOf("فروشگاه", "promo"), labels = mapOf("bank" to "بانک‌ها"))
+        val rows = ChatFolders.encode(meta).map { Row(it.first, it.second) } + listOf(
+            Row(ChatFolders.GROUP_PREFIX + "فروشگاه", "700*"),
+            Row(ChatFolders.GROUP_PREFIX + "فروشگاه", "سفارش"),
+            Row(ChatFolders.GROUP_PREFIX + " فروشگاه ", "legacy"),
+            Row(ChatFolders.GROUP_PREFIX + "کار", "شرکت"),
+            Row(ChatFolders.GROUP_PREFIX + "bank", "mybank"),
+            Row("whitelist", "فروشگاه"),
+        )
+        val gone = ChatFolders.rowsToDelete(rows, "فروشگاه", { it.list }, { it.value })
+        val left = rows - gone.toSet()
+        // هیچ ردیفی که به «فروشگاه» اشاره کند باقی نمی‌ماند
+        assertTrue(left.none { ChatFolders.rowBelongsTo(it.list, it.value, "فروشگاه") })
+        assertEquals(5, gone.size) // ۲ الگو + نسخه‌ی قدیمی + ترتیب + پنهان
+        // پوشه‌های دیگر، الگوهای گروه داخلی و فهرست‌های دیگر دست نمی‌خورند
+        assertTrue(Row(ChatFolders.GROUP_PREFIX + "کار", "شرکت") in left)
+        assertTrue(Row(ChatFolders.GROUP_PREFIX + "bank", "mybank") in left)
+        assertTrue(Row("whitelist", "فروشگاه") in left)
+        val metaAfter = ChatFolders.decode(left.filter { it.list.startsWith(ChatFolders.META_PREFIX) }.map { it.list to it.value })
+        assertFalse("فروشگاه" in metaAfter.order)
+        assertFalse("فروشگاه" in metaAfter.hidden)
+        assertTrue("promo" in metaAfter.hidden)
+        assertEquals("بانک‌ها", metaAfter.labels["bank"])
+    }
+
+    @Test fun builtinFoldersAreNeverDeleted() {
+        val rows = listOf(ChatFolders.GROUP_PREFIX + "bank" to "x", ChatFolders.LIST_HIDDEN to "bank")
+        assertTrue(ChatFolders.rowsToDelete(rows, "bank", { it.first }, { it.second }).isEmpty())
+        assertTrue(ChatFolders.rowsToDelete(rows, "all", { it.first }, { it.second }).isEmpty())
+    }
+
+    @Test fun pruneDropsStaleReferencesSoDeletedFolderCannotReturn() {
+        // نسخه‌ی قدیمی تنظیمات که هنوز پوشه‌ی حذف‌شده را دارد
+        val stale = FolderMeta(order = listOf("کار", "حذف‌شده", "bank"), hidden = setOf("حذف‌شده", "otp"), labels = mapOf("حذف‌شده" to "x", "bank" to "ب"))
+        val pruned = ChatFolders.prune(stale, listOf("کار"))
+        assertEquals(listOf("کار", "bank"), pruned.order)
+        assertEquals(setOf("otp"), pruned.hidden)
+        assertEquals(mapOf("bank" to "ب"), pruned.labels)
+        // پوشه‌ی تازه با همان نام، وضعیت پنهانِ پوشه‌ی حذف‌شده را به ارث نمی‌برد
+        assertTrue("حذف‌شده" in ChatFolders.visibleKeys(listOf("کار", "حذف‌شده"), pruned))
+    }
+
+    @Test fun afterDeleteConversationFallsBackToNormalGrouping() {
+        val groups = mapOf("فروشگاه" to listOf("بانک"))
+        assertEquals("فروشگاه", ChatGroups.classify("+989121234567", "بانک ملت: واریز", false, groups))
+        assertEquals(ChatGroups.BANK, ChatGroups.classify("+989121234567", "بانک ملت: واریز", false, emptyMap()))
+    }
+}
+
+class BulkTest {
+    @Test fun selectAllKeepsOnlyExceptions() {
+        var s = BulkSelection.everything<Long>()
+        assertEquals(800, s.count(800))
+        s = s.toggle(5L).toggle(6L)
+        assertEquals(798, s.count(800))
+        assertFalse(s.isSelected(5L))
+        assertTrue(s.isSelected(7L))
+        s = s.toggle(5L)
+        assertTrue(s.isSelected(5L))
+        assertEquals(799, s.count(800))
+    }
+
+    @Test fun explicitSelection() {
+        val s = BulkSelection.none<Long>().toggle(1L).toggle(2L)
+        assertEquals(2, s.count(800))
+        assertTrue(s.isSelected(1L))
+        assertFalse(s.isSelected(3L))
+        assertTrue(BulkSelection.none<Long>().isEmpty(10))
+    }
+
+    @Test fun chunksAndProgressText() {
+        val c = Bulk.chunks((1..450).toList(), 200)
+        assertEquals(listOf(200, 200, 50), c.map { it.size })
+        assertEquals("در حال بازیابی ۱۲۰ از ۸۰۰…", Bulk.progressText("بازیابی", 120, 800))
+    }
+}

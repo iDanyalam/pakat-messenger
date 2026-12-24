@@ -25,7 +25,7 @@ const val LIST_PROMO = "promo"
 const val GROUP_PREFIX = "group:"
 
 /** قالب ذخیره‌ی گروه‌های سفارشی گفتگوها در جدول list_entries: chatgroup:<نام گروه> ← الگو (شماره/کلمه). */
-const val CHAT_GROUP_PREFIX = "chatgroup:"
+const val CHAT_GROUP_PREFIX = ChatFolders.GROUP_PREFIX
 
 /**
  * گروه‌های سفارشی گفتگوها را از فهرست‌های ذخیره‌شده استخراج می‌کند،
@@ -124,9 +124,19 @@ class Repository(val db: AppDatabase) {
         db.withTransaction { writeFolderMeta(meta) }
     }
 
+    /**
+     * تنظیمات پوشه‌ها را بازنویسی می‌کند؛ ارجاع به پوشه‌هایی که دیگر وجود ندارند حذف می‌شود
+     * تا یک نسخه‌ی قدیمی (مثلاً از پنجره‌ی «مدیریت پوشه‌ها» که هنوز باز است) پوشه‌ی حذف‌شده را برنگرداند.
+     */
     private suspend fun writeFolderMeta(meta: FolderMeta) {
+        val existing = db.lists().getAll()
+            .filter { it.listName.startsWith(CHAT_GROUP_PREFIX) }
+            .map { it.listName.removePrefix(CHAT_GROUP_PREFIX) }
+            .filter { !ChatFolders.isBuiltin(it) }
+            .toSet()
+        val clean = ChatFolders.prune(meta, existing)
         db.lists().removeListsWithPrefix(ChatFolders.META_PREFIX)
-        db.lists().addAll(ChatFolders.encode(meta).map { (l, v) -> ListEntry(listName = l, value = v) })
+        db.lists().addAll(ChatFolders.encode(clean).map { (l, v) -> ListEntry(listName = l, value = v) })
     }
 
     /**
@@ -159,12 +169,21 @@ class Repository(val db: AppDatabase) {
         }
     }
 
-    /** حذف کامل یک پوشه‌ی سفارشی (الگوها و تنظیماتش). */
-    suspend fun deleteChatFolder(name: String) {
-        db.withTransaction {
-            val meta = folderMeta(db.lists().getAll())
-            db.lists().removeList(CHAT_GROUP_PREFIX + name)
-            writeFolderMeta(ChatFolders.remove(meta, name))
+    /**
+     * حذف دائمی یک پوشه‌ی سفارشی: همه‌ی ردیف‌های list_entries آن (الگوها، ترتیب، پنهان بودن، نام)
+     * در یک تراکنش پاک می‌شوند. گروه‌های داخلی حذف‌شدنی نیستند (فقط پنهان می‌شوند).
+     * @return تعداد ردیف‌های حذف‌شده.
+     */
+    suspend fun deleteChatFolder(name: String): Int {
+        if (ChatFolders.isBuiltin(name.trim())) return 0
+        return db.withTransaction {
+            val all = db.lists().getAll()
+            val rows = ChatFolders.rowsToDelete(all, name, { it.listName }, { it.value })
+            var n = 0
+            rows.map { it.id }.chunked(500).forEach { n += db.lists().deleteIds(it) }
+            // پاک‌سازی ارجاع‌های یتیم باقی‌مانده از نسخه‌های قبلی
+            writeFolderMeta(folderMeta(db.lists().getAll()))
+            n
         }
     }
 

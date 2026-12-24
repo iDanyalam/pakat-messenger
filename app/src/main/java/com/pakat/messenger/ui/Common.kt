@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -67,6 +68,11 @@ fun appVersionName(ctx: Context): String = try {
     "1.0.0"
 }
 
+/**
+ * قالب صفحه‌ها (نوار بالا + محتوا).
+ * @param glassOverlay صفحه محتوای خودش را زیر نوار بالا می‌برد و با [glassSource] منبع تاری را مشخص می‌کند
+ * (فقط در ظاهر شیشه‌ای؛ در حالت عادی بی‌اثر است).
+ */
 @Composable
 fun Screen(
     title: String,
@@ -75,36 +81,50 @@ fun Screen(
     actions: @Composable RowScope.() -> Unit = {},
     fab: @Composable () -> Unit = {},
     centerTitle: Boolean = false,
+    glassOverlay: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            val titleC: @Composable () -> Unit = {
-                Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            }
-            val navC: @Composable () -> Unit = {
-                if (onBack != null) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت") }
-                } else if (onMenu != null) {
-                    IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, contentDescription = "منوی کناری") }
+    val glass = glassActive()
+    val hazeState = remember { dev.chrisbanes.haze.HazeState() }
+    val scaffold: @Composable () -> Unit = {
+        Scaffold(
+            containerColor = if (glass) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
+            topBar = {
+                val titleC: @Composable () -> Unit = {
+                    Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
-            }
-            val colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onBackground,
-                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
-                actionIconContentColor = MaterialTheme.colorScheme.onBackground,
-            )
-            if (centerTitle) {
-                androidx.compose.material3.CenterAlignedTopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors)
-            } else {
-                TopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors)
-            }
-        },
-        floatingActionButton = fab,
-        content = content,
-    )
+                val navC: @Composable () -> Unit = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت") }
+                    } else if (onMenu != null) {
+                        IconButton(onClick = onMenu) { Icon(Icons.Default.Menu, contentDescription = "منوی کناری") }
+                    }
+                }
+                val colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (glass) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                    actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+                )
+                val barModifier = if (glass) Modifier.glassChrome(edge = false).glassBottomEdge() else Modifier
+                if (centerTitle) {
+                    androidx.compose.material3.CenterAlignedTopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors, modifier = barModifier)
+                } else {
+                    TopAppBar(title = titleC, navigationIcon = navC, actions = actions, colors = colors, modifier = barModifier)
+                }
+            },
+            floatingActionButton = fab,
+            content = content,
+        )
+    }
+    if (!glass) {
+        scaffold()
+    } else {
+        // پس‌زمینه‌ی گرادیان پشت کل صفحه؛ اگر صفحه محتوایش را زیر نوار ببرد، همان محتوا تار دیده می‌شود
+        androidx.compose.runtime.CompositionLocalProvider(LocalHaze provides if (glassOverlay) hazeState else null) {
+            Box(Modifier.fillMaxSize().glassBackdrop()) { scaffold() }
+        }
+    }
 }
 
 @Composable
@@ -126,9 +146,9 @@ fun OptionDropdown(label: String, options: List<Pair<String, String>>, selected:
 @Composable
 fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().glassEdge(CardShape),
         shape = CardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = glassSurface(MaterialTheme.colorScheme.surfaceVariant, 0.88f)),
     ) { Column(Modifier.padding(14.dp)) { content() } }
 }
 
@@ -155,7 +175,7 @@ fun DefaultSmsCard() {
         if (!isDefault && it.resultCode != Activity.RESULT_OK) showRestricted = true
     }
     if (showRestricted) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showRestricted = false },
             title = { Text("اجازه‌ی تنظیمات محدودشده") },
             text = {

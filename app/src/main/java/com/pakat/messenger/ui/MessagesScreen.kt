@@ -46,7 +46,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -85,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.pakat.messenger.sms.SendState
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.onSizeChanged
 import com.pakat.messenger.data.LIST_PROMO
 import com.pakat.messenger.data.RefreshBus
 import com.pakat.messenger.data.customChatGroups
@@ -219,19 +219,21 @@ fun MessagesScreen(
                     if (!isDefault) { toast(ctx, "حذف نیازمند پیش‌فرض بودن برنامه است"); return@TextButton }
                     val keys = selected
                     selected = emptySet()
-                    selScope.launch {
-                        withContext(Dispatchers.IO) { keys.forEach { SmsStore.deleteConversation(ctx, it) } }
-                        vm.refresh()
-                        toast(ctx, "${keys.size} گفتگو حذف شد")
-                    }
+                    // بیرون از رشته‌ی اصلی، تکه‌تکه و با نمایش پیشرفت؛ فهرست فقط در پایان تازه می‌شود
+                    if (!vm.deleteConversations(keys)) toast(ctx, "یک کار گروهی دیگر در جریان است")
                 }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("انصراف") } },
         )
     }
 
+    val glass = glassActive()
+    // ارتفاع سربرگ شناور (کارت‌ها + نوار پوشه‌ها) در ظاهر شیشه‌ای، تا فهرست از زیر آن شروع شود
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
     Screen(
         title = if (selecting) "${selected.size} انتخاب شده" else "پاکت",
+        glassOverlay = true,
         onMenu = if (selecting) null else onOpenDrawer,
         onBack = if (selecting) ({ selected = emptySet() }) else null,
         actions = {
@@ -265,7 +267,9 @@ fun MessagesScreen(
             ) { Icon(ChatIcon, contentDescription = "پیام جدید") }
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        // سربرگ: کارت‌ها، جستجو و نوار پوشه‌ها
+        val header: @Composable () -> Unit = {
+            BulkProgressBanner(vm)
             // کارت پیام‌های خوانده‌نشده (مثل اسکرین‌شات)
             if (!hideUnreadCard && unreadTotal > 0) {
                 UnreadCard(
@@ -324,66 +328,89 @@ fun MessagesScreen(
                     }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    !canRead -> PermissionPrompt { requestPerms(APP_PERMISSIONS) }
-                    isLoading && conversations.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        androidx.compose.material3.CircularProgressIndicator()
-                    }
-                    visible.isEmpty() && filtering && hasMore && !searchingActive -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("در پیام‌های اخیر موردی نیست.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(onClick = { vm.loadMore() }) { Text("جستجو در پیام‌های قدیمی‌تر") }
-                        }
-                    }
-                    visible.isEmpty() -> EmptyMessages(
-                        text = when {
-                            conversations.isEmpty() -> "پیامی وجود ندارد."
-                            searchingActive -> "نتیجه‌ای یافت نشد."
-                            onlyUnread -> "پیام خوانده‌نشده‌ای نیست."
-                            selectedGroup != ChatGroups.ALL -> "در این گروه پیامی نیست."
-                            else -> "نتیجه‌ای یافت نشد."
-                        },
-                    )
-                    else -> {
-                        val listState = rememberLazyListState()
-                        // ۱۵ ردیف مانده به انتها، ۵۰ فرستنده‌ی بعدی از قبل بارگذاری می‌شود
-                        val nearEnd by remember {
-                            derivedStateOf {
-                                val info = listState.layoutInfo
-                                val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                                info.totalItemsCount > 0 && last >= info.totalItemsCount - 15
-                            }
-                        }
-                        LaunchedEffect(nearEnd, hasMore, searchingActive, visible.size) {
-                            if (nearEnd && hasMore && !searchingActive && (!filtering || autoLoads < 3)) {
-                                if (filtering) autoLoads++
-                                vm.loadMore()
-                            }
-                        }
-                        LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                            items(visible, key = { it.key }) { c ->
-                                ConversationRow(
-                                    c, photos[c.key],
-                                    selected = c.key in selected,
-                                    onLongClick = { selected = selected + c.key },
-                                ) {
-                                    if (selecting) selected = if (c.key in selected) selected - c.key else selected + c.key
-                                    else onOpen(c.key)
-                                }
-                            }
-                            if (filtering && hasMore && autoLoads >= 3 && !searchingActive) {
-                                item {
-                                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                                        OutlinedButton(onClick = { autoLoads = 0; vm.loadMore() }) { Text("جستجو در پیام‌های قدیمی‌تر") }
-                                    }
-                                }
-                            }
-                            item { Spacer(Modifier.height(84.dp)) }
-                        }
+        }
+        // فهرست گفتگوها؛ listTop فاصله‌ی بالای فهرست است وقتی زیر سربرگ شناور اسکرول می‌شود
+        val body: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { listTop ->
+            when {
+                !canRead -> Box(Modifier.padding(top = listTop)) { PermissionPrompt { requestPerms(APP_PERMISSIONS) } }
+                isLoading && conversations.isEmpty() -> Box(Modifier.fillMaxSize().padding(top = listTop), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                }
+                visible.isEmpty() && filtering && hasMore && !searchingActive -> Box(Modifier.fillMaxSize().padding(top = listTop), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("در پیام‌های اخیر موردی نیست.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { vm.loadMore() }) { Text("جستجو در پیام‌های قدیمی‌تر") }
                     }
                 }
+                visible.isEmpty() -> EmptyMessages(
+                    topPadding = listTop,
+                    text = when {
+                        conversations.isEmpty() -> "پیامی وجود ندارد."
+                        searchingActive -> "نتیجه‌ای یافت نشد."
+                        onlyUnread -> "پیام خوانده‌نشده‌ای نیست."
+                        selectedGroup != ChatGroups.ALL -> "در این گروه پیامی نیست."
+                        else -> "نتیجه‌ای یافت نشد."
+                    },
+                )
+                else -> {
+                    val listState = rememberLazyListState()
+                    // ۱۵ ردیف مانده به انتها، ۵۰ فرستنده‌ی بعدی از قبل بارگذاری می‌شود
+                    val nearEnd by remember {
+                        derivedStateOf {
+                            val info = listState.layoutInfo
+                            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            info.totalItemsCount > 0 && last >= info.totalItemsCount - 15
+                        }
+                    }
+                    LaunchedEffect(nearEnd, hasMore, searchingActive, visible.size) {
+                        if (nearEnd && hasMore && !searchingActive && (!filtering || autoLoads < 3)) {
+                            if (filtering) autoLoads++
+                            vm.loadMore()
+                        }
+                    }
+                    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = listTop)) {
+                        items(visible, key = { it.key }) { c ->
+                            ConversationRow(
+                                c, photos[c.key],
+                                selected = c.key in selected,
+                                onLongClick = { selected = selected + c.key },
+                            ) {
+                                if (selecting) selected = if (c.key in selected) selected - c.key else selected + c.key
+                                else onOpen(c.key)
+                            }
+                        }
+                        if (filtering && hasMore && autoLoads >= 3 && !searchingActive) {
+                            item {
+                                Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                    OutlinedButton(onClick = { autoLoads = 0; vm.loadMore() }) { Text("جستجو در پیام‌های قدیمی‌تر") }
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(84.dp)) }
+                    }
+                }
+            }
+        }
+        if (!glass) {
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                header()
+                Box(Modifier.weight(1f).fillMaxWidth()) { body(0.dp) }
+            }
+        } else {
+            // ظاهر شیشه‌ای: فهرست زیر نوار بالا و سربرگ اسکرول می‌شود و آن‌ها تار دیده می‌شوند.
+            // ردیف‌های فهرست خودشان تار نمی‌شوند.
+            val headerTop = pad.calculateTopPadding()
+            val headerDp = with(density) { headerHeightPx.toDp() }
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().glassSource()) { body(headerTop + headerDp) }
+                Column(
+                    Modifier.fillMaxWidth()
+                        .padding(top = headerTop)
+                        .onSizeChanged { headerHeightPx = it.height }
+                        .glassChrome(edge = false)
+                        .glassBottomEdge(),
+                ) { header() }
             }
         }
     }
@@ -529,8 +556,8 @@ private fun PermissionPrompt(onGrant: () -> Unit) {
 }
 
 @Composable
-private fun EmptyMessages(text: String) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+private fun EmptyMessages(text: String, topPadding: androidx.compose.ui.unit.Dp = 0.dp) {
+    Box(Modifier.fillMaxSize().padding(top = topPadding).padding(24.dp), contentAlignment = Alignment.Center) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
@@ -717,6 +744,7 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
         title,
         onBack = onBack,
         centerTitle = true,
+        glassOverlay = true,
         actions = {
             IconButton(onClick = onOpenProfile) { Icon(Icons.Default.Person, contentDescription = "پروفایل فرستنده") }
             Box {
@@ -730,18 +758,19 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
             }
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
+        // فهرست پیام‌ها (حباب‌ها هرگز تار نمی‌شوند)
+        val messages: @Composable (Modifier, PaddingValues) -> Unit = { m, contentPad ->
             if (items.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(m.padding(top = if (glassActive()) contentPad.calculateTopPadding() else 0.dp), contentAlignment = Alignment.Center) {
                     Text("پیامی در این گفتگو نیست.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 // جدیدترین پیام پایین صفحه؛ با اسکرول به بالا پیام‌های قدیمی‌تر اضافه می‌شوند
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
+                    m,
                     state = listState,
                     reverseLayout = true,
-                    contentPadding = PaddingValues(12.dp),
+                    contentPadding = contentPad,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(items.size, key = { items[it].uid }) { i ->
@@ -783,7 +812,10 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        }
+        // نوار نوشتن پیام
+        val composerBar: @Composable (Modifier) -> Unit = { m ->
+            Row(m.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (sims.isEmpty() && dualCapable && !hasPhonePerm) {
                     Surface(
                         onClick = { requestPhone(arrayOf(Manifest.permission.READ_PHONE_STATE)) },
@@ -836,6 +868,33 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                 }) { Icon(Icons.Default.Send, contentDescription = "ارسال", tint = MaterialTheme.colorScheme.primary) }
             }
         }
+        if (!glassActive()) {
+            Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
+                messages(Modifier.weight(1f).fillMaxWidth(), PaddingValues(12.dp))
+                composerBar(Modifier.fillMaxWidth())
+            }
+        } else {
+            // ظاهر شیشه‌ای: پیام‌ها زیر نوار بالا و زیر نوار شناور نوشتن پیام اسکرول می‌شوند
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            var composerPx by remember { mutableIntStateOf(0) }
+            val composerDp = with(density) { composerPx.toDp() }
+            Box(Modifier.fillMaxSize().padding(bottom = pad.calculateBottomPadding()).imePadding()) {
+                Box(Modifier.fillMaxSize().glassSource()) {
+                    messages(
+                        Modifier.fillMaxSize(),
+                        PaddingValues(start = 12.dp, end = 12.dp, top = pad.calculateTopPadding() + 12.dp, bottom = composerDp + 16.dp),
+                    )
+                }
+                composerBar(
+                    Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .onSizeChanged { composerPx = it.height }
+                        .glassChrome(RoundedCornerShape(28.dp)),
+                )
+            }
+        }
+        }
     }
 }
 
@@ -856,13 +915,15 @@ private fun MessageBubble(m: SmsItem, onCopy: () -> Unit = {}, onForward: () -> 
             }
             DropdownMenuItem(text = { Text("حذف", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
         }
+        val bubbleShape = RoundedCornerShape(
+            topStart = 18.dp, topEnd = 18.dp,
+            bottomStart = if (out) 18.dp else 4.dp, bottomEnd = if (out) 4.dp else 18.dp,
+        )
         Card(
-            modifier = Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(18.dp))
+            // در ظاهر شیشه‌ای حباب تار نمی‌شود؛ فقط یک لبه‌ی روشن ظریف می‌گیرد تا متن خوانا بماند
+            modifier = Modifier.widthIn(max = 320.dp).glassEdge(bubbleShape).clip(RoundedCornerShape(18.dp))
                 .combinedClickable(onClick = {}, onLongClick = { menu = true }),
-            shape = RoundedCornerShape(
-                topStart = 18.dp, topEnd = 18.dp,
-                bottomStart = if (out) 18.dp else 4.dp, bottomEnd = if (out) 4.dp else 18.dp,
-            ),
+            shape = bubbleShape,
             colors = CardDefaults.cardColors(
                 containerColor = if (out) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
             ),

@@ -147,6 +147,6 @@ fun AppTheme(content: @Composable () -> Unit) {
         LocalLayoutDirection provides LayoutDirection.Rtl,
         LocalDensity provides scaledDensity,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = typography) { ProvideGlass(content) }
     }
 }

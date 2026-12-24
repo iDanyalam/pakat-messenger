@@ -368,6 +368,69 @@ object SmsStore {
         return n
     }
 
+    /**
+     * threadهای چند فرستنده با حداکثر یک پیمایش صندوق (برای کار گروهی)؛
+     * قبلاً برای هر گفتگو جداگانه کل صندوق خوانده می‌شد.
+     */
+    fun threadIdsForKeys(ctx: Context, keys: Set<String>): Map<String, Set<Long>> {
+        val out = HashMap<String, MutableSet<Long>>()
+        val missing = HashSet<String>()
+        keys.forEach { k ->
+            val known = threadIndex[k]
+            if (known.isNullOrEmpty()) missing += k else out[k] = known.toMutableSet()
+        }
+        if (missing.isNotEmpty() && ctx.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                ctx.contentResolver.query(
+                    Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.THREAD_ID), null, null, null,
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val k = keyOf(c.getString(0) ?: "")
+                        if (k in missing) out.getOrPut(k) { HashSet() } += c.getLong(1)
+                    }
+                }
+            } catch (e: Exception) {
+            }
+            MmsStore.recent(ctx, 300).forEach { m ->
+                if (m.address.isNotBlank()) {
+                    val k = keyOf(m.address)
+                    if (k in missing) out.getOrPut(k) { HashSet() } += m.threadId
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * حذف چند گفتگو با یک applyBatch روی mms-sms (در صورت پشتیبانی‌نشدن، حذف تکی).
+     * @return تعداد گفتگوهایی که حداقل یک thread آن‌ها حذف شد.
+     */
+    fun deleteConversationsBatch(ctx: Context, threadsByKey: Map<String, Set<Long>>): Int {
+        val cr = ctx.contentResolver
+        val pairs = threadsByKey.flatMap { (k, ts) -> ts.map { k to it } }
+        val okKeys = HashSet<String>()
+        val batched = try {
+            val ops = ArrayList<android.content.ContentProviderOperation>(pairs.size)
+            pairs.forEach { (_, t) -> ops += android.content.ContentProviderOperation.newDelete(Uri.parse("content://mms-sms/conversations/$t")).build() }
+            val res: Array<android.content.ContentProviderResult> = if (ops.isEmpty()) emptyArray() else cr.applyBatch("mms-sms", ops)
+            res.forEachIndexed { i, r -> if ((r.count ?: 0) > 0) okKeys += pairs[i].first }
+            res.size == pairs.size
+        } catch (e: Exception) {
+            false
+        }
+        if (!batched) {
+            pairs.forEach { (k, t) ->
+                val n = try { cr.delete(Uri.parse("content://mms-sms/conversations/$t"), null, null) } catch (e: Exception) {
+                    try { cr.delete(Telephony.Sms.CONTENT_URI, "${Telephony.Sms.THREAD_ID} = $t", null) } catch (e2: Exception) { 0 }
+                }
+                if (n > 0) okKeys += k
+            }
+        }
+        threadIndex = threadIndex - threadsByKey.keys
+        threadsByKey.keys.forEach { Notifier.cancel(ctx, it) }
+        return okKeys.size
+    }
+
     /** پیام‌های خوانده‌نشده‌ی یک فرستنده (برای اعلان)، جدیدترین اول. */
     fun unreadOf(ctx: Context, key: String, limit: Int = 6): List<SmsItem> {
         val ids = threadIdsFor(ctx, key)

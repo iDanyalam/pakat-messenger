@@ -39,6 +39,13 @@ object UiSettings {
     var fontScale by mutableFloatStateOf(1f)
         private set
 
+    /** پیش‌فرض «ظاهر شیشه‌ای» در این نسخه (برای آزمایش روشن است). */
+    const val GLASS_DEFAULT = true
+
+    /** ظاهر شیشه‌ای (تاری پس‌زمینه‌ی نوارها، منو و دیالوگ‌ها). */
+    var glass by mutableStateOf(GLASS_DEFAULT)
+        private set
+
     fun init(ctx: Context) {
         if (loaded) return
         val p = ctx.applicationContext.getSharedPreferences("ui_settings", Context.MODE_PRIVATE)
@@ -50,6 +57,7 @@ object UiSettings {
             AppFont.valueOf(p.getString("font", null) ?: AppFont.DEFAULT.name)
         }.getOrDefault(AppFont.DEFAULT)
         fontScale = p.getFloat("font_scale", 1f).coerceIn(MIN_SCALE, MAX_SCALE)
+        glass = p.getBoolean("glass_ui", GLASS_DEFAULT)
         loaded = true
     }
 
@@ -72,10 +80,17 @@ object UiSettings {
         prefs?.edit()?.putFloat("font_scale", s)?.apply()
     }
 
+    @JvmName("updateGlass")
+    fun setGlass(on: Boolean) {
+        glass = on
+        prefs?.edit()?.putBoolean("glass_ui", on)?.apply()
+    }
+
     /** بازگرداندن تنظیمات ظاهری به حالت پیش‌فرض (در ریست برنامه). */
     fun resetAppearance() {
         setThemeMode(ThemeMode.SYSTEM)
         setFont(AppFont.DEFAULT)
         setFontScale(1f)
+        setGlass(GLASS_DEFAULT)
     }
 }

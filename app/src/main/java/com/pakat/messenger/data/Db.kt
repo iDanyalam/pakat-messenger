@@ -112,6 +112,9 @@ interface ListDao {
     @Query("DELETE FROM list_entries WHERE substr(listName, 1, length(:prefix)) = :prefix")
     suspend fun removeListsWithPrefix(prefix: String)
 
+    @Query("DELETE FROM list_entries WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<Long>): Int
+
     @Query("DELETE FROM list_entries")
     suspend fun clear()
 }
@@ -126,6 +129,20 @@ interface BlockedDao {
 
     @Query("DELETE FROM blocked WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("SELECT COUNT(*) FROM blocked WHERE folder = :folder")
+    suspend fun count(folder: String): Int
+
+    /** یک صفحه از پیام‌های پوشه به ترتیب شناسه (برای کار گروهی تکه‌تکه، بدون بارگذاری همه در حافظه). */
+    @Query("SELECT * FROM blocked WHERE folder = :folder AND id > :after ORDER BY id ASC LIMIT :limit")
+    suspend fun pageAfter(folder: String, after: Long, limit: Int): List<BlockedMessage>
+
+    @Query("SELECT * FROM blocked WHERE id IN (:ids) ORDER BY id ASC")
+    suspend fun byIds(ids: List<Long>): List<BlockedMessage>
+
+    /** حذف یک تکه در یک دستور (و یک تراکنش). */
+    @Query("DELETE FROM blocked WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<Long>): Int
 
     @Query("DELETE FROM blocked WHERE folder = :folder")
     suspend fun clearFolder(folder: String)

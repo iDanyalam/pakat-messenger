@@ -128,6 +128,9 @@ object ChatFolders {
     const val LIST_LABEL = "chatfolder:label"
     const val META_PREFIX = "chatfolder:"
 
+    /** قالب ذخیره‌ی الگوهای پوشه‌ی سفارشی در list_entries: chatgroup:<نام پوشه> ← الگو. */
+    const val GROUP_PREFIX = "chatgroup:"
+
     val DEFAULT_LABELS: Map<String, String> = linkedMapOf(
         ChatGroups.ALL to "همه",
         ChatGroups.CONTACTS to "مخاطبین",
@@ -198,6 +201,41 @@ object ChatFolders {
 
     fun remove(meta: FolderMeta, key: String): FolderMeta =
         meta.copy(order = meta.order - key, hidden = meta.hidden - key, labels = meta.labels - key)
+
+    /**
+     * حذف ارجاع به پوشه‌هایی که دیگر وجود ندارند (ردیف‌های یتیم ترتیب/پنهان/نام).
+     * گروه‌های داخلی همیشه معتبرند. این کار مانع می‌شود که یک نسخه‌ی قدیمیِ تنظیمات
+     * (مثلاً از یک پنجره‌ی باز) پوشه‌ی حذف‌شده را دوباره در پایگاه‌داده بنویسد.
+     */
+    fun prune(meta: FolderMeta, customNames: Collection<String>): FolderMeta {
+        val valid = HashSet<String>(ChatGroups.BUILTIN_SET).apply { addAll(customNames) }
+        return FolderMeta(
+            order = meta.order.filter { it in valid },
+            hidden = meta.hidden.filter { it in valid }.toSet(),
+            labels = meta.labels.filterKeys { it in ChatGroups.BUILTIN_SET },
+        )
+    }
+
+    /** آیا ردیف (نام فهرست، مقدار) از list_entries به پوشه‌ی سفارشی [key] تعلق دارد؟ */
+    fun rowBelongsTo(listName: String, value: String, key: String): Boolean {
+        val k = key.trim()
+        if (k.isEmpty() || isBuiltin(k)) return false
+        return when {
+            // نام‌های قدیمی ممکن است فاصله‌ی اضافه داشته باشند
+            listName.startsWith(GROUP_PREFIX) -> listName.removePrefix(GROUP_PREFIX).trim() == k
+            listName == LIST_ORDER -> value.substringAfter('|', "").trim() == k
+            listName == LIST_HIDDEN -> value.trim() == k
+            listName == LIST_LABEL -> value.substringBefore('|').trim() == k
+            else -> false
+        }
+    }
+
+    /**
+     * همه‌ی ردیف‌هایی که باید برای حذف دائمی پوشه‌ی سفارشی [key] پاک شوند
+     * (الگوها، ترتیب، پنهان بودن و نام). برای گروه‌های داخلی چیزی برنمی‌گرداند؛ آن‌ها فقط پنهان می‌شوند.
+     */
+    fun <T> rowsToDelete(rows: List<T>, key: String, listName: (T) -> String, value: (T) -> String): List<T> =
+        rows.filter { rowBelongsTo(listName(it), value(it), key) }
 
     /**
      * اعتبارسنجی نام پوشه.
