@@ -696,6 +696,15 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
     }
     val address = items.firstOrNull { it.address.isNotBlank() }?.address ?: key
     val title = contacts.firstOrNull { it.key == key }?.name ?: address
+    // لینک‌های پیام فرستنده‌ی ناشناس (نه مخاطب، نه بانک شناخته‌شده) فقط پس از تأیید باز می‌شوند
+    val isContact = contacts.any { it.key == key }
+    val confirmIncomingLinks = remember(address, isContact) {
+        com.pakat.messenger.engine.LinkSafety.needsConfirm(address, isContact, fromQuarantine = false)
+    }
+    var pendingLink by remember { mutableStateOf<com.pakat.messenger.engine.DetectedLink?>(null) }
+    pendingLink?.let { l ->
+        LinkConfirmDialog(l, onDismiss = { pendingLink = null }, onOpen = { pendingLink = null; openLink(ctx, l) })
+    }
     var pendingDelete by remember { mutableStateOf<SmsItem?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var threadMenu by remember { mutableStateOf(false) }
@@ -821,6 +830,9 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                                     }
                                 },
                                 onDelete = { pendingDelete = m },
+                                onLink = { l ->
+                                    if (!m.isOutgoing && confirmIncomingLinks) pendingLink = l else openLink(ctx, l)
+                                },
                             )
                         }
                     }
@@ -915,9 +927,16 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
 /** حباب پیام به سبک تلگرام: ساعت ریز گوشه‌ی پایین و تیک وضعیت برای پیام ارسالی. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun MessageBubble(m: SmsItem, onCopy: () -> Unit = {}, onForward: () -> Unit = {}, onDelete: () -> Unit = {}) {
+private fun MessageBubble(
+    m: SmsItem,
+    onCopy: () -> Unit = {},
+    onForward: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    onLink: (com.pakat.messenger.engine.DetectedLink) -> Unit = {},
+) {
     val out = m.isOutgoing
     var menu by remember { mutableStateOf(false) }
+    val links = rememberLinkHitTester()
     Box(Modifier.fillMaxWidth(), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
       // منو به خود حباب لنگر می‌شود تا برای پیام‌های هر دو طرف زیر همان پیام باز شود
       Box {
@@ -935,7 +954,10 @@ private fun MessageBubble(m: SmsItem, onCopy: () -> Unit = {}, onForward: () -> 
         Card(
             // در ظاهر شیشه‌ای حباب تار نمی‌شود؛ فقط یک لبه‌ی روشن ظریف می‌گیرد تا متن خوانا بماند
             modifier = Modifier.widthIn(max = 320.dp).glassEdge(bubbleShape).clip(RoundedCornerShape(18.dp))
-                .combinedClickable(onClick = {}, onLongClick = { menu = true }),
+                // لمس کوتاه روی لینک آن را باز می‌کند، لمس متن معمولی کاری نمی‌کند (مثل قبل)
+                // و نگه‌داشتن انگشت (حتی روی لینک) فقط منوی پیام را باز می‌کند
+                .trackLinkTouches(links)
+                .combinedClickable(onClick = { links.linkAtLastTouch()?.let(onLink) }, onLongClick = { menu = true }),
             shape = bubbleShape,
             colors = CardDefaults.cardColors(
                 containerColor = if (out) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -947,7 +969,12 @@ private fun MessageBubble(m: SmsItem, onCopy: () -> Unit = {}, onForward: () -> 
                     Spacer(Modifier.height(4.dp))
                 }
                 if (m.body.isNotBlank() || m.images.isEmpty()) {
-                    Text(m.body.ifBlank { if (m.isMms) "پیام چندرسانه‌ای" else "" }, color = MaterialTheme.colorScheme.onSurface)
+                    LinkifiedText(
+                        m.body.ifBlank { if (m.isMms) "پیام چندرسانه‌ای" else "" },
+                        links,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        onOpenLink = onLink,
+                    )
                 }
                 Row(
                     Modifier.align(Alignment.End).padding(top = 2.dp),
