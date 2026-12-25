@@ -140,16 +140,35 @@ private fun BlockedRow(
 ) {
     val ctx = LocalContext.current
     var why by remember { mutableStateOf(false) }
+    val links = rememberLinkHitTester()
+    // پیام‌های قرنطینه/هرزنامه/سطل: لینک همیشه پس از تأیید (با نمایش نشانی کامل) باز می‌شود
+    var pendingLink by remember { mutableStateOf<com.pakat.messenger.engine.DetectedLink?>(null) }
+    pendingLink?.let { l ->
+        LinkConfirmDialog(l, onDismiss = { pendingLink = null }, onOpen = { pendingLink = null; openLink(ctx, l) })
+    }
     Box(
         Modifier.fillMaxWidth()
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-            .combinedClickable(onClick = { if (selecting) onToggle() }, onLongClick = onToggle),
+            // در حالت انتخاب هر لمسی (حتی روی لینک) فقط انتخاب را عوض می‌کند؛ بیرون از آن لمس لینک پنجره‌ی تأیید را باز می‌کند
+            .trackLinkTouches(links)
+            .combinedClickable(
+                onClick = {
+                    if (selecting) onToggle() else links.linkAtLastTouch()?.let { pendingLink = it }
+                },
+                onLongClick = onToggle,
+            ),
     ) {
     SectionCard {
         if (selected) Text("✔ انتخاب‌شده", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text("${m.sender} — ${Jalali.format(m.timestamp)}", style = MaterialTheme.typography.titleSmall)
-        Text(m.body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
+        LinkifiedText(
+            m.body,
+            links,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(vertical = 4.dp),
+            onOpenLink = { if (!selecting) pendingLink = it },
+        )
         Text(
             listOfNotNull(m.category?.let { "دسته: $it" }, m.ruleName?.let { "قانون: $it" }).joinToString(" | "),
             style = MaterialTheme.typography.labelMedium,
