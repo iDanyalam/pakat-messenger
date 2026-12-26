@@ -41,9 +41,12 @@ object AutoScrollPolicy {
     }
 
     /**
-     * آیا کاربر پیش از تغییر، نزدیک لبه بود؟ [anchorKey] کلید اولین ردیف دیده‌شده است. چون LazyColumn همین کلید
-     * را بعد از درج هم در دید نگه می‌دارد، جایش در فهرست قبلی ([oldKeys]) موقعیت واقعی کاربر پیش از تغییر است،
-     * چه چیدمان تازه اعمال شده باشد چه نه.
+     * آیا کاربر پیش از تغییر، نزدیک لبه بود؟ [anchorKey] کلید اولین ردیفی است که کاربر پیش از تغییر می‌دید.
+     *
+     * هشدار (علت باگ ۲.۷.۲): این تابع فقط وقتی درست است که [anchorKey] پیش از اعمال چیدمان تازه خوانده شود.
+     * اگر بعد از چیدمان خوانده شود و ردیفی که از پایین فهرست بالا آمده در ناحیه‌ی حاشیه‌ی بالا (زیر سربرگ شیشه‌ای)
+     * چیده شده باشد، کلید همان ردیف جابه‌جاشده برگردانده می‌شود که جایش در فهرست قبلی پایین است و نتیجه
+     * به‌اشتباه «دور از لبه» می‌شود. برای همین صفحه‌ها از [EdgeTracker] استفاده می‌کنند.
      */
     fun <K> wasNearEdge(oldKeys: List<K>, newKeys: List<K>, anchorKey: K?, threshold: Int = NEAR_EDGE_ITEMS): Boolean {
         if (anchorKey == null) return true // هنوز چیزی چیده نشده
@@ -54,36 +57,77 @@ object AutoScrollPolicy {
         return inNew >= 0 && inNew < newAtEdge(oldKeys, newKeys) + threshold + 1
     }
 
+    /** اندیس اولین ردیف دیده‌شده [firstIndex] نزدیک لبه است؟ */
+    fun isNearEdge(firstIndex: Int, threshold: Int = NEAR_EDGE_ITEMS): Boolean = firstIndex <= threshold
+
+    /**
+     * نگه‌دارنده‌ی «کاربر نزدیک لبه بود» که فقط با اسکرول (کشیدن، پرتاب یا اسکرول برنامه‌ای) عوض می‌شود.
+     *
+     * LazyColumn وقتی ردیفی بالای ردیف دیده‌شده درج یا جابه‌جا می‌شود، بدون اسکرول اندیس اول را عوض می‌کند
+     * (مثلاً ۰ → ۱) تا همان ردیف در دید بماند. اگر تصمیم اسکرول از وضعیت بعد از این جابه‌جایی گرفته شود،
+     * کاربری که بالای فهرست بود «دور از لبه» دیده می‌شود. این کلاس آن جابه‌جایی‌های بدون اسکرول را نادیده
+     * می‌گیرد، پس مقدارش همیشه موقعیت کاربر پیش از تغییر داده است.
+     *
+     * [onScroll] با هر تغییر (اندیس اولین ردیف، آیا اسکرول در جریان است) صدا زده می‌شود؛ اولین فراخوانی
+     * (مثلاً موقعیت بازیابی‌شده هنگام برگشت به صفحه) همیشه پذیرفته می‌شود.
+     */
+    class EdgeTracker(private val threshold: Int = NEAR_EDGE_ITEMS) {
+        var nearEdge: Boolean = true
+            private set
+        private var initialized = false
+        private var scrolling = false
+
+        fun onScroll(firstIndex: Int, inProgress: Boolean) {
+            // در جریان اسکرول، و در لحظه‌ی پایان آن (موقعیت نهایی)، موقعیت پذیرفته می‌شود
+            if (!initialized || inProgress || scrolling) nearEdge = isNearEdge(firstIndex, threshold)
+            initialized = true
+            scrolling = inProgress
+        }
+    }
+
     /**
      * صفحه‌ی گفتگو (جدیدترین پیام = اندیس ۰).
      * - پیام تازه‌ای که خود کاربر فرستاده → همیشه اسکرول به جدیدترین.
-     * - پیام دریافتی و کاربر نزدیک جدیدترین → اسکرول.
+     * - پیام دریافتی و کاربر (پیش از تغییر) نزدیک جدیدترین → اسکرول.
      * - پیام دریافتی و کاربر بالاتر در حال خواندن تاریخچه → نشانگر با تعداد پیام‌های دریافتی تازه.
      * بارگذاری پیام‌های قدیمی‌تر (اضافه شدن به انتها)، حذف پیام و بارگذاری اول هیچ کاری نمی‌کنند.
      */
     fun <K> forChat(
         oldKeys: List<K>,
         newKeys: List<K>,
-        anchorKey: K?,
+        wasNearEdge: Boolean,
         isOutgoing: (K) -> Boolean,
-        threshold: Int = NEAR_EDGE_ITEMS,
     ): Decision {
         val n = newAtEdge(oldKeys, newKeys)
         if (n == 0) return Decision(Action.NONE)
         val fresh = newKeys.subList(0, n)
         if (fresh.any(isOutgoing)) return Decision(Action.SCROLL_TO_EDGE, n)
-        if (wasNearEdge(oldKeys, newKeys, anchorKey, threshold)) return Decision(Action.SCROLL_TO_EDGE, n)
+        if (wasNearEdge) return Decision(Action.SCROLL_TO_EDGE, n)
         return Decision(Action.SHOW_INDICATOR, fresh.count { !isOutgoing(it) })
     }
 
+    /** نسخه‌ی مبتنی بر کلید ردیف دیده‌شده (کلید باید پیش از اعمال چیدمان تازه خوانده شده باشد). */
+    fun <K> forChatAnchored(
+        oldKeys: List<K>,
+        newKeys: List<K>,
+        anchorKey: K?,
+        isOutgoing: (K) -> Boolean,
+        threshold: Int = NEAR_EDGE_ITEMS,
+    ): Decision = forChat(oldKeys, newKeys, wasNearEdge(oldKeys, newKeys, anchorKey, threshold), isOutgoing)
+
     /**
-     * فهرست گفتگوها (بالاترین گفتگو = اندیس ۰). اگر گفتگوی اول عوض شد (گفتگوی تازه، یا گفتگویی که با پیام
-     * تازه بالا آمد) و کاربر نزدیک بالای فهرست بود، به بالا اسکرول شود؛ اگر پایین‌تر است جابه‌جا نشود.
+     * فهرست گفتگوها (بالاترین گفتگو = اندیس ۰). اگر گفتگوی اول عوض شد (گفتگوی تازه، یا گفتگوی موجودی که با
+     * پیام دریافتی/ارسالی بالا آمد) و کاربر پیش از تغییر نزدیک بالای فهرست بود، به بالا اسکرول شود؛ اگر
+     * پایین‌تر است جابه‌جا نشود. [oldKeys] باید آخرین فهرستی باشد که تصمیمش کامل اجرا شده (نه فهرست میانی‌ای که
+     * اسکرولش نیمه‌کاره لغو شد).
      */
-    fun <K> forList(oldKeys: List<K>, newKeys: List<K>, anchorKey: K?, threshold: Int = NEAR_EDGE_ITEMS): Action {
+    fun <K> forList(oldKeys: List<K>, newKeys: List<K>, wasNearEdge: Boolean): Action {
         if (oldKeys.isEmpty() || newKeys.isEmpty()) return Action.NONE
-        val top = newKeys.first()
-        if (top == oldKeys.first()) return Action.NONE
-        return if (wasNearEdge(oldKeys, newKeys, anchorKey, threshold)) Action.SCROLL_TO_EDGE else Action.NONE
+        if (newKeys.first() == oldKeys.first()) return Action.NONE
+        return if (wasNearEdge) Action.SCROLL_TO_EDGE else Action.NONE
     }
+
+    /** نسخه‌ی مبتنی بر کلید ردیف دیده‌شده (کلید باید پیش از اعمال چیدمان تازه خوانده شده باشد). */
+    fun <K> forListAnchored(oldKeys: List<K>, newKeys: List<K>, anchorKey: K?, threshold: Int = NEAR_EDGE_ITEMS): Action =
+        forList(oldKeys, newKeys, wasNearEdge(oldKeys, newKeys, anchorKey, threshold))
 }
