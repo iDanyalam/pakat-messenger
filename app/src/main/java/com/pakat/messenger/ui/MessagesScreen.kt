@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -89,6 +90,7 @@ import com.pakat.messenger.data.LIST_PROMO
 import com.pakat.messenger.data.RefreshBus
 import com.pakat.messenger.data.customChatGroups
 import com.pakat.messenger.data.folderMeta
+import com.pakat.messenger.engine.AutoScrollPolicy
 import com.pakat.messenger.engine.ChatFolders
 import com.pakat.messenger.engine.ChatGroups
 import com.pakat.messenger.engine.Jalali
@@ -375,6 +377,17 @@ fun MessagesScreen(
                             if (filtering) autoLoads++
                             vm.loadMore()
                         }
+                    }
+                    // اسکرول خودکار به بالا وقتی گفتگویی (با پیام دریافتی یا ارسالی) بالای فهرست می‌آید.
+                    // LazyColumn جای اسکرول را با کلید ردیف اول نگه می‌دارد، پس بدون این کار گفتگوی تازه بالای
+                    // صفحه و بیرون از دید قرار می‌گرفت. اگر کاربر پایین‌تر در فهرست است جابه‌جا نمی‌شود.
+                    val visibleKeys = visible.map { it.key }
+                    var prevKeys by remember { mutableStateOf<List<String>>(emptyList()) }
+                    LaunchedEffect(visibleKeys) {
+                        val anchor = listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.key as? String
+                        val action = AutoScrollPolicy.forList(prevKeys, visibleKeys, anchor)
+                        prevKeys = visibleKeys
+                        if (action == AutoScrollPolicy.Action.SCROLL_TO_EDGE) listState.animateScrollToItem(0)
                     }
                     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = listTop, bottom = listBottom)) {
                         items(visible, key = { it.key }) { c ->
@@ -665,6 +678,8 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
     val listState = rememberLazyListState()
     var hasOlder by remember(key) { mutableStateOf(false) }
     var loadingOlder by remember(key) { mutableStateOf(false) }
+    /** تعداد پیام‌های دریافتی تازه که کاربر هنوز ندیده (چون بالاتر در حال خواندن بود). */
+    var newBelow by remember(key) { mutableIntStateOf(0) }
     // بارگذاری/به‌روزرسانی جدیدترین پیام‌ها (همان تعدادی که الان نمایش داده شده، حداقل ۵۰)
     LaunchedEffect(tick, version, key) {
         val want = maxOf(SmsStore.PAGE_SIZE, items.count { !it.isMms })
@@ -673,9 +688,29 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
             changed to SmsStore.threadPage(ctx, key, 0, want)
         }
         if (marked) vm.refresh()
+        val before = items
+        // کلید اولین پیام دیده‌شده؛ LazyColumn همین کلید را بعد از درج هم در دید نگه می‌دارد
+        val anchor = listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.key as? String
         items = page.items
         hasOlder = page.hasMore
+        val newer = page.items
+        val d = AutoScrollPolicy.forChat(
+            before.map { it.uid }, newer.map { it.uid }, anchor,
+            isOutgoing = { uid -> newer.firstOrNull { it.uid == uid }?.isOutgoing == true },
+        )
+        when (d.action) {
+            // پیام فرستاده‌شده، یا پیام دریافتی وقتی کاربر پایین گفتگوست: جدیدترین پیام نمایش داده می‌شود
+            AutoScrollPolicy.Action.SCROLL_TO_EDGE -> { newBelow = 0; listState.animateScrollToItem(0) }
+            // کاربر در حال خواندن پیام‌های قبلی است: جابه‌جا نمی‌شود، فقط دکمه‌ی «پیام جدید» با شمارنده
+            AutoScrollPolicy.Action.SHOW_INDICATOR -> newBelow += d.newCount
+            AutoScrollPolicy.Action.NONE -> Unit
+        }
     }
+    // وقتی کاربر خودش به جدیدترین پیام رسید، شمارنده‌ی پیام‌های جدید صفر می‌شود
+    val atNewest by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    LaunchedEffect(atNewest) { if (atNewest) newBelow = 0 }
+    // دکمه‌ی پایین رفتن: با پیام جدید (کاربر بالاتر است) یا وقتی چند پیام بالاتر رفته
+    val showJump by remember { derivedStateOf { newBelow > 0 || listState.firstVisibleItemIndex > 3 } }
     // ۱۵ پیام مانده به قدیمی‌ترین پیام نمایش‌داده‌شده، ۵۰ پیام قبلی از قبل بارگذاری می‌شود
     val nearTop by remember {
         derivedStateOf {
@@ -894,9 +929,21 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                 }) { Icon(Icons.Default.Send, contentDescription = "ارسال", tint = MaterialTheme.colorScheme.primary) }
             }
         }
+        val jumpButton: @Composable (Modifier) -> Unit = { m ->
+            if (showJump && items.isNotEmpty()) {
+                JumpToNewestButton(newBelow, m) {
+                    newBelow = 0
+                    scope.launch { listState.animateScrollToItem(0) }
+                }
+            }
+        }
         if (!glassActive()) {
+            // reverseLayout پایین فهرست (جدیدترین پیام) را هنگام باز شدن کیبورد (imePadding) ثابت نگه می‌دارد
             Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
-                messages(Modifier.weight(1f).fillMaxWidth(), PaddingValues(12.dp))
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    messages(Modifier.fillMaxSize(), PaddingValues(12.dp))
+                    jumpButton(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+                }
                 composerBar(Modifier.fillMaxWidth())
             }
         } else {
@@ -918,11 +965,39 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
                         .onSizeChanged { composerPx = it.height }
                         .glassChrome(RoundedCornerShape(28.dp)),
                 )
+                jumpButton(Modifier.align(Alignment.BottomCenter).padding(bottom = composerDp + 18.dp))
             }
         }
     }
 }
 
+
+/**
+ * دکمه‌ی شناور «پیام جدید ↓» (با شمارنده) یا فقط فلش پایین؛ لمس آن به جدیدترین پیام می‌رود.
+ * در ظاهر شیشه‌ای سطح شیشه‌ای دارد و در حالت عادی سطح توپر.
+ */
+@Composable
+private fun JumpToNewestButton(count: Int, modifier: Modifier, onClick: () -> Unit) {
+    val label = if (count > 0) "${com.pakat.messenger.engine.Bulk.faDigits(count)} پیام جدید" else null
+    Row(
+        modifier
+            .height(40.dp)
+            .floatingSurface(CircleShape)
+            .clickable(onClickLabel = "رفتن به جدیدترین پیام", onClick = onClick)
+            .padding(horizontal = if (label != null) 14.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (label != null) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        }
+        Icon(
+            Icons.Default.KeyboardArrowDown,
+            contentDescription = if (label == null) "رفتن به جدیدترین پیام" else null,
+            tint = if (label != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
 
 /** حباب پیام به سبک تلگرام: ساعت ریز گوشه‌ی پایین و تیک وضعیت برای پیام ارسالی. */
 @Composable
