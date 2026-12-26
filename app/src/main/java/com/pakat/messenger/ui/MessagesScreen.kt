@@ -4,6 +4,7 @@ package com.pakat.messenger.ui
 
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -381,13 +382,25 @@ fun MessagesScreen(
                     // اسکرول خودکار به بالا وقتی گفتگویی (با پیام دریافتی یا ارسالی) بالای فهرست می‌آید.
                     // LazyColumn جای اسکرول را با کلید ردیف اول نگه می‌دارد، پس بدون این کار گفتگوی تازه بالای
                     // صفحه و بیرون از دید قرار می‌گرفت. اگر کاربر پایین‌تر در فهرست است جابه‌جا نمی‌شود.
+                    //
+                    // ۲.۷.۳: «نزدیک بالا بودن» دیگر از چیدمان بعد از تغییر خوانده نمی‌شود. قبلاً کلید اولین ردیف دیده‌شده
+                    // بعد از چیدمان تازه خوانده می‌شد؛ در ظاهر شیشه‌ای گفتگویی که با پیام دریافتی از پایین فهرست بالا
+                    // آمده بود در حاشیه‌ی بالا (زیر سربرگ) چیده می‌شد و خودش «اولین ردیف دیده‌شده» حساب می‌شد که جایش
+                    // در فهرست قبلی پایین بود، پس اسکرول انجام نمی‌شد. حالا وضعیت فقط با اسکرول واقعی ثبت می‌شود.
                     val visibleKeys = visible.map { it.key }
-                    var prevKeys by remember { mutableStateOf<List<String>>(emptyList()) }
-                    LaunchedEffect(visibleKeys) {
-                        val anchor = listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.key as? String
-                        val action = AutoScrollPolicy.forList(prevKeys, visibleKeys, anchor)
-                        prevKeys = visibleKeys
-                        if (action == AutoScrollPolicy.Action.SCROLL_TO_EDGE) listState.animateScrollToItem(0)
+                    val edge = remember { AutoScrollPolicy.EdgeTracker() }
+                    LaunchedEffect(listState) {
+                        snapshotFlow { listState.firstVisibleItemIndex to listState.isScrollInProgress }
+                            .collect { (i, moving) -> edge.onScroll(i, moving) }
+                    }
+                    // آخرین فهرستی که تصمیمش اجرا شد؛ با عوض شدن پوشه/فیلتر/جستجو از نو شروع می‌شود (بارگذاری اول)
+                    val settled = remember(selectedGroup, onlyUnread, q) { arrayOf<List<String>>(emptyList()) }
+                    val scrollScope = rememberCoroutineScope()
+                    LaunchedEffect(visibleKeys, settled) {
+                        val action = AutoScrollPolicy.forList(settled[0], visibleKeys, edge.nearEdge)
+                        settled[0] = visibleKeys
+                        // در scope جدا تا به‌روزرسانی بعدی فهرست اسکرول نیمه‌کاره را لغو نکند
+                        if (action == AutoScrollPolicy.Action.SCROLL_TO_EDGE) scrollScope.launch { listState.animateScrollToItem(0) }
                     }
                     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = listTop, bottom = listBottom)) {
                         items(visible, key = { it.key }) { c ->
@@ -680,6 +693,12 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
     var loadingOlder by remember(key) { mutableStateOf(false) }
     /** تعداد پیام‌های دریافتی تازه که کاربر هنوز ندیده (چون بالاتر در حال خواندن بود). */
     var newBelow by remember(key) { mutableIntStateOf(0) }
+    val chatEdge = remember(key) { AutoScrollPolicy.EdgeTracker() }
+    LaunchedEffect(listState, key) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.isScrollInProgress }
+            .collect { (i, moving) -> chatEdge.onScroll(i, moving) }
+    }
+    val chatScrollScope = rememberCoroutineScope()
     // بارگذاری/به‌روزرسانی جدیدترین پیام‌ها (همان تعدادی که الان نمایش داده شده، حداقل ۵۰)
     LaunchedEffect(tick, version, key) {
         val want = maxOf(SmsStore.PAGE_SIZE, items.count { !it.isMms })
@@ -689,18 +708,20 @@ fun ThreadScreen(key: String, vm: MainViewModel, onBack: () -> Unit, onOpenProfi
         }
         if (marked) vm.refresh()
         val before = items
-        // کلید اولین پیام دیده‌شده؛ LazyColumn همین کلید را بعد از درج هم در دید نگه می‌دارد
-        val anchor = listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.key as? String
+        // وضعیت «نزدیک جدیدترین» پیش از درج (فقط با اسکرول واقعی عوض می‌شود؛ جابه‌جایی چیدمان آن را خراب نمی‌کند)
+        val wasNear = chatEdge.nearEdge
         items = page.items
         hasOlder = page.hasMore
         val newer = page.items
         val d = AutoScrollPolicy.forChat(
-            before.map { it.uid }, newer.map { it.uid }, anchor,
+            before.map { it.uid }, newer.map { it.uid }, wasNear,
             isOutgoing = { uid -> newer.firstOrNull { it.uid == uid }?.isOutgoing == true },
         )
         when (d.action) {
-            // پیام فرستاده‌شده، یا پیام دریافتی وقتی کاربر پایین گفتگوست: جدیدترین پیام نمایش داده می‌شود
-            AutoScrollPolicy.Action.SCROLL_TO_EDGE -> { newBelow = 0; listState.animateScrollToItem(0) }
+            // پیام فرستاده‌شده، یا پیام دریافتی وقتی کاربر پایین گفتگوست: جدیدترین پیام نمایش داده می‌شود.
+            // در scope جدا: علامت‌زدن «خوانده‌شده» خودش یک به‌روزرسانی دیگر می‌فرستد که این effect را از نو
+            // شروع می‌کند و نباید اسکرول نیمه‌کاره را لغو کند.
+            AutoScrollPolicy.Action.SCROLL_TO_EDGE -> { newBelow = 0; chatScrollScope.launch { listState.animateScrollToItem(0) } }
             // کاربر در حال خواندن پیام‌های قبلی است: جابه‌جا نمی‌شود، فقط دکمه‌ی «پیام جدید» با شمارنده
             AutoScrollPolicy.Action.SHOW_INDICATOR -> newBelow += d.newCount
             AutoScrollPolicy.Action.NONE -> Unit
@@ -1012,7 +1033,10 @@ private fun MessageBubble(
     val out = m.isOutgoing
     var menu by remember { mutableStateOf(false) }
     val links = rememberLinkHitTester()
+    // کپی هوشمند: کد تایید، رمز پویا، شماره کارت و شبای داخل پیام (کاملاً آفلاین)
+    val smart = remember(m.body) { com.pakat.messenger.engine.SmartCopyDetector.detect(m.body) }
     Box(Modifier.fillMaxWidth(), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
+     Column(horizontalAlignment = if (out) Alignment.End else Alignment.Start) {
       // منو به خود حباب لنگر می‌شود تا برای پیام‌های هر دو طرف زیر همان پیام باز شود
       Box {
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -1069,7 +1093,56 @@ private fun MessageBubble(
             }
         }
       }
+      // دکمه‌ها جدا از حباب‌اند تا با نگه‌داشتن انگشت (منوی پیام) و لمس لینک‌ها تداخلی نداشته باشند؛
+      // وقتی منوی پیام باز است پنهان می‌شوند.
+      if (smart.isNotEmpty() && !menu) {
+          SmartCopyChips(smart, out)
+      }
+     }
     }
+}
+
+/** دکمه‌های کوچک «کپی کد ۴۸۲۱۵»، «کپی شماره کارت» و «کپی شبا» زیر حباب پیام. */
+@Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+private fun SmartCopyChips(items: List<com.pakat.messenger.engine.SmartCopyItem>, out: Boolean) {
+    val ctx = LocalContext.current
+    val shape = PillShape
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.widthIn(max = 320.dp).padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, if (out) Alignment.End else Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items.forEach { item ->
+            Text(
+                item.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(shape)
+                    // در ظاهر شیشه‌ای مثل خود حباب‌ها: سطح نیمه‌شفاف با لبه‌ی روشن ظریف (بدون تاری روی فهرست)
+                    .background(glassSurface(MaterialTheme.colorScheme.secondaryContainer, alpha = 0.72f), shape)
+                    .glassEdge(shape)
+                    .clickable(onClickLabel = item.label) { copySmartValue(ctx, item) }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/** کپی فقط همان مقدار؛ کد/رمز روی اندروید ۱۳+ «حساس» علامت می‌خورد تا پیش‌نمایش کلیپ‌بورد پنهان شود. */
+private fun copySmartValue(ctx: android.content.Context, item: com.pakat.messenger.engine.SmartCopyItem) {
+    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java) ?: return
+    val clip = android.content.ClipData.newPlainText(item.label, item.value)
+    if (item.sensitive && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    cm.setPrimaryClip(clip)
+    toast(ctx, "کپی شد")
 }
 
 @Composable
